@@ -387,6 +387,10 @@ class FakeRunner:
         result = self._handler(command) if self._handler else None
         return result or CommandResult(0)
 
+    def start(self, args: Sequence[str]) -> bool:
+        self.started = [*getattr(self, "started", []), list(args)]
+        return True
+
     def commands(self) -> list[str]:
         """The first word of each command run, in order."""
         return [call[0] for call in self.calls]

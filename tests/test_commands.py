@@ -3,7 +3,7 @@ from collections.abc import Sequence
 import pytest
 
 from helpers import ScriptedConsole
-from tzara.cli.commands import BuiltinCommands, CommandRegistry, ExitRequested
+from sia.cli.commands import BuiltinCommands, CommandRegistry, ExitRequested
 
 
 class FakeController:

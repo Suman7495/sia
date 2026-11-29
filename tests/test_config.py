@@ -3,19 +3,19 @@ from pathlib import Path
 
 import pytest
 
-from tzara.config import (
+from sia.config import (
     ConfigError,
     EnvReader,
     InstallerSettings,
     LogSettings,
     OllamaSettings,
     ServerSettings,
-    TzaraConfig,
+    SiaConfig,
 )
 
 
 def test_defaults_match_documented_values():
-    config = TzaraConfig()
+    config = SiaConfig()
     assert config.model == "ollama:qwen3:8b"
     assert config.ollama.num_ctx == 16384
     assert config.ollama.keep_alive == "30m"
@@ -24,20 +24,20 @@ def test_defaults_match_documented_values():
 
 def test_config_is_frozen():
     with pytest.raises(dataclasses.FrozenInstanceError):
-        TzaraConfig().model = "other"  # type: ignore[misc]
+        SiaConfig().model = "other"  # type: ignore[misc]
 
 
 def test_from_env_without_variables_returns_defaults():
-    assert TzaraConfig.from_env({}) == TzaraConfig()
+    assert SiaConfig.from_env({}) == SiaConfig()
 
 
 def test_from_env_overrides_every_supported_variable():
-    config = TzaraConfig.from_env(
+    config = SiaConfig.from_env(
         {
-            "TZARA_MODEL": "anthropic:claude-haiku-4-5",
-            "TZARA_OLLAMA_NUM_CTX": "8192",
-            "TZARA_OLLAMA_KEEP_ALIVE": "2h",
-            "TZARA_OLLAMA_REASONING": "true",
+            "SIA_MODEL": "anthropic:claude-haiku-4-5",
+            "SIA_OLLAMA_NUM_CTX": "8192",
+            "SIA_OLLAMA_KEEP_ALIVE": "2h",
+            "SIA_OLLAMA_REASONING": "true",
         }
     )
     assert config.model == "anthropic:claude-haiku-4-5"
@@ -47,34 +47,34 @@ def test_from_env_overrides_every_supported_variable():
 
 
 def test_from_env_ignores_blank_values():
-    config = TzaraConfig.from_env({"TZARA_MODEL": "   ", "TZARA_OLLAMA_NUM_CTX": ""})
-    assert config == TzaraConfig()
+    config = SiaConfig.from_env({"SIA_MODEL": "   ", "SIA_OLLAMA_NUM_CTX": ""})
+    assert config == SiaConfig()
 
 
 def test_from_env_reads_os_environ_by_default(monkeypatch):
-    monkeypatch.setenv("TZARA_MODEL", "openai:gpt-4o")
-    assert TzaraConfig.from_env().model == "openai:gpt-4o"
+    monkeypatch.setenv("SIA_MODEL", "openai:gpt-4o")
+    assert SiaConfig.from_env().model == "openai:gpt-4o"
 
 
 @pytest.mark.parametrize("value", ["abc", "1.5", "0", "-4"])
 def test_invalid_integer_raises_config_error(value):
-    with pytest.raises(ConfigError, match="TZARA_OLLAMA_NUM_CTX"):
-        TzaraConfig.from_env({"TZARA_OLLAMA_NUM_CTX": value})
+    with pytest.raises(ConfigError, match="SIA_OLLAMA_NUM_CTX"):
+        SiaConfig.from_env({"SIA_OLLAMA_NUM_CTX": value})
 
 
 def test_invalid_boolean_raises_config_error():
-    with pytest.raises(ConfigError, match="TZARA_OLLAMA_REASONING"):
-        TzaraConfig.from_env({"TZARA_OLLAMA_REASONING": "maybe"})
+    with pytest.raises(ConfigError, match="SIA_OLLAMA_REASONING"):
+        SiaConfig.from_env({"SIA_OLLAMA_REASONING": "maybe"})
 
 
 @pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", "on"])
 def test_boolean_true_spellings(value):
-    assert EnvReader({"TZARA_FLAG": value}).boolean("FLAG", default=False) is True
+    assert EnvReader({"SIA_FLAG": value}).boolean("FLAG", default=False) is True
 
 
 @pytest.mark.parametrize("value", ["0", "false", "No", "off"])
 def test_boolean_false_spellings(value):
-    assert EnvReader({"TZARA_FLAG": value}).boolean("FLAG", default=True) is False
+    assert EnvReader({"SIA_FLAG": value}).boolean("FLAG", default=True) is False
 
 
 class TestHistoryBudget:
@@ -87,12 +87,12 @@ class TestHistoryBudget:
             OllamaSettings(num_ctx=4096, reserved_tokens=4096)
 
     def test_the_reservation_can_be_set_from_the_environment(self):
-        config = TzaraConfig.from_env({"TZARA_OLLAMA_RESERVED_TOKENS": "2000"})
+        config = SiaConfig.from_env({"SIA_OLLAMA_RESERVED_TOKENS": "2000"})
         assert config.ollama.reserved_tokens == 2000
 
     def test_an_environment_reservation_too_big_for_the_window_is_rejected(self):
         with pytest.raises(ConfigError, match="reserved_tokens"):
-            TzaraConfig.from_env({"TZARA_OLLAMA_NUM_CTX": "2048"})  # default reservation is 4096
+            SiaConfig.from_env({"SIA_OLLAMA_NUM_CTX": "2048"})  # default reservation is 4096
 
 
 class TestLogSettings:
@@ -101,18 +101,18 @@ class TestLogSettings:
         assert LogSettings().file is None
 
     def test_level_is_read_case_insensitively(self):
-        assert TzaraConfig.from_env({"TZARA_LOG_LEVEL": "debug"}).log.level == "DEBUG"
+        assert SiaConfig.from_env({"SIA_LOG_LEVEL": "debug"}).log.level == "DEBUG"
 
     def test_invalid_level_raises_config_error(self):
-        with pytest.raises(ConfigError, match="TZARA_LOG_LEVEL"):
-            TzaraConfig.from_env({"TZARA_LOG_LEVEL": "loud"})
+        with pytest.raises(ConfigError, match="SIA_LOG_LEVEL"):
+            SiaConfig.from_env({"SIA_LOG_LEVEL": "loud"})
 
     def test_file_has_the_home_directory_expanded(self):
-        config = TzaraConfig.from_env({"TZARA_LOG_FILE": "~/tzara.log"})
-        assert config.log.file == Path.home() / "tzara.log"
+        config = SiaConfig.from_env({"SIA_LOG_FILE": "~/sia.log"})
+        assert config.log.file == Path.home() / "sia.log"
 
     def test_blank_file_means_the_default_location(self):
-        assert TzaraConfig.from_env({"TZARA_LOG_FILE": "  "}).log.file is None
+        assert SiaConfig.from_env({"SIA_LOG_FILE": "  "}).log.file is None
 
 
 class TestServerSettings:
@@ -128,9 +128,7 @@ class TestServerSettings:
         assert ServerSettings.HOST == "127.0.0.1"
 
     def test_port_and_data_dir_come_from_the_environment(self, tmp_path):
-        config = TzaraConfig.from_env(
-            {"TZARA_SERVER_PORT": "9100", "TZARA_DATA_DIR": str(tmp_path)}
-        )
+        config = SiaConfig.from_env({"SIA_SERVER_PORT": "9100", "SIA_DATA_DIR": str(tmp_path)})
         assert config.server.port == 9100
         assert config.server.data_dir == tmp_path
 
@@ -146,13 +144,13 @@ class TestServerSettings:
 
     def test_an_environment_port_outside_the_range_is_rejected(self):
         with pytest.raises(ConfigError, match="port"):
-            TzaraConfig.from_env({"TZARA_SERVER_PORT": "70000"})
+            SiaConfig.from_env({"SIA_SERVER_PORT": "70000"})
 
 
 class TestInstallerSettings:
     def test_the_release_address_names_a_version_and_a_file(self):
-        url = InstallerSettings().release_url.format(version="1.2.3", asset="Tzara.app.zip")
-        assert url == "https://github.com/Suman7495/tzara/releases/download/v1.2.3/Tzara.app.zip"
+        url = InstallerSettings().release_url.format(version="1.2.3", asset="Sia.app.zip")
+        assert url == "https://github.com/Suman7495/sia/releases/download/v1.2.3/Sia.app.zip"
 
     @pytest.mark.parametrize(
         "url", ["https://x.test/{version}", "https://x.test/{asset}", "https://x.test/plain"]
@@ -162,10 +160,10 @@ class TestInstallerSettings:
             InstallerSettings(release_url=url)
 
     def test_the_release_address_and_app_folder_come_from_the_environment(self, tmp_path):
-        config = TzaraConfig.from_env(
+        config = SiaConfig.from_env(
             {
-                "TZARA_RELEASE_URL": "https://fork.test/{version}/{asset}",
-                "TZARA_APP_DIR": str(tmp_path),
+                "SIA_RELEASE_URL": "https://fork.test/{version}/{asset}",
+                "SIA_APP_DIR": str(tmp_path),
             }
         )
         assert config.installer.release_url == "https://fork.test/{version}/{asset}"
@@ -173,9 +171,9 @@ class TestInstallerSettings:
 
     def test_an_environment_release_address_without_placeholders_is_rejected(self):
         with pytest.raises(ConfigError, match="release_url"):
-            TzaraConfig.from_env({"TZARA_RELEASE_URL": "https://fork.test/nothing"})
+            SiaConfig.from_env({"SIA_RELEASE_URL": "https://fork.test/nothing"})
 
     def test_the_defaults_for_the_places_things_go(self):
         settings = InstallerSettings()
         assert settings.app_dir is None and settings.launch_agents_dir is None
-        assert settings.service_label == "ai.telekinesis.tzara.server"
+        assert settings.service_label == "ai.telekinesis.sia.server"

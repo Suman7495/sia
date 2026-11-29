@@ -1,7 +1,7 @@
-# TzaraBench
+# SiaBench
 
-Does Tzara do the work of a chief of staff? The unit tests (`make check`) guard behaviour; this measures
-how well the agent does real tasks. It starts its own Tzara server (temporary data folder, free port,
+Does Sia do the work of a chief of staff? The unit tests (`make check`) guard behaviour; this measures
+how well the agent does real tasks. It starts its own Sia server (temporary data folder, free port,
 a fake Notion connected as an MCP app), sends each task with what the agent would have on a Mac (the
 screen text, the field, the apps), and checks the outcome.
 

@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tzara.server.setup import KeyStore, ModelSetup
+from sia.server.setup import KeyStore, ModelSetup
 
 
 @pytest.fixture(autouse=True)

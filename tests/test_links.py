@@ -11,10 +11,10 @@ from helpers import (
     fake_creator,
     personal_memory,
 )
+from sia.agent.events import AssistantDelta, RunCompleted
+from sia.agent.links import LinkGuard, TrustedLinks
+from sia.agent.memory import ConversationMemory
 from test_agent import agent_with_fake_model
-from tzara.agent.events import AssistantDelta, RunCompleted
-from tzara.agent.links import LinkGuard, TrustedLinks
-from tzara.agent.memory import ConversationMemory
 
 REAL = "https://www.dm.de/p/d/1589788/balea-conditioner"
 OTHER = "https://example.com/a_(b)"
@@ -230,7 +230,7 @@ class TestAgentKeepsOnlySeenLinks:
 
 
 def test_the_rules_tell_the_model_not_to_invent_addresses():
-    from tzara.prompts import Prompts
+    from sia.prompts import Prompts
 
     assert "Never write a web address you did not get from a tool" in Prompts().web_rules
 

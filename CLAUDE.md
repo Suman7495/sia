@@ -1,6 +1,6 @@
-# Tzara
+# Sia
 
-Tzara is a local-first personal AI agent built on LangChain's agent framework (`create_agent`, on LangGraph).
+Sia is a local-first personal AI agent built on LangChain's agent framework (`create_agent`, on LangGraph).
 
 ## Architecture
 
@@ -20,12 +20,12 @@ Tzara is a local-first personal AI agent built on LangChain's agent framework (`
 ## Project Layout
 
 ```
-src/tzara/
-├── config.py        # TzaraConfig: every tunable value, overridable via TZARA_* env vars
+src/sia/
+├── config.py        # SiaConfig: every tunable value, overridable via SIA_* env vars
 ├── prompts.py       # Prompts: system prompt and tool descriptions sent to the model
 ├── logs.py          # LogConfigurator, LogLocation: rotating log file, never the chat
 ├── agent/
-│   ├── agent.py     # Tzara: stream a reply, warm up the model, cancel a response
+│   ├── agent.py     # Sia: stream a reply, warm up the model, cancel a response
 │   ├── memory.py    # ConversationMemory (history that survives interrupts, switches and restarts), HistoryMessage
 │   ├── events.py    # AgentEvent: AssistantDelta, ToolStarted, ToolCompleted, Progress, RunCompleted
 │   ├── activity.py  # Activity: turns tool callbacks into events and sentences
@@ -37,16 +37,16 @@ src/tzara/
 ├── paths.py         # DataLocation: where the token and server files live
 ├── memory/          # PersonalMemory: SQLite facts (FactStore) and conversation log (ConversationLog), FTS5 search
 ├── cli/
-│   ├── launcher.py  # Launcher: the `tzara` command (chat, serve, start, stop, status)
-│   ├── run.py       # TzaraCLI: chat loop, Ctrl+C handling
+│   ├── launcher.py  # Launcher: the `sia` command (chat, serve, start, stop, status)
+│   ├── run.py       # SiaCLI: chat loop, Ctrl+C handling
 │   └── commands.py  # CommandRegistry and BuiltinCommands (slash commands)
 ├── server/
-│   ├── app.py       # TzaraServer (FastAPI app, guards, SSE), ShutdownAwareServer
+│   ├── app.py       # SiaServer (FastAPI app, guards, SSE), ShutdownAwareServer
 │   ├── service.py   # ChatService, ChatTurn: one conversation, one reply at a time
 │   ├── files.py     # TokenStore, ServerInfoFile, NameStore: what clients read, and what is remembered
-│   ├── daemon.py    # DaemonManager: `tzara start/stop/status`
+│   ├── daemon.py    # DaemonManager: `sia start/stop/status`
 │   └── client.py    # ServerClient: health and status checks
-├── installer/       # `tzara setup`/`uninstall`: OllamaSetup, AppInstaller, ServiceInstaller/LaunchAgent, Installer
+├── installer/       # `sia setup`/`uninstall`: OllamaSetup, AppInstaller, ServiceInstaller/LaunchAgent, Installer
 └── tools/
     ├── research.py    # research tool: Researcher, PassagePicker; sources.py: SourceAuthority
     ├── web.py         # read_webpage, DuckDuckGoBackend, PageReader, PageExtractor (trafilatura), StackExchange, UrlGuard
@@ -62,18 +62,18 @@ requirements.lock    # exact tested versions of every dependency
 ## Code Conventions
 
 - **Classes, not loose functions.** Behaviour lives in a class. There are no module-level
-  helper functions; the only entry points are `Launcher.main` and `python -m tzara`.
+  helper functions; the only entry points are `Launcher.main` and `python -m sia`.
 - **No hard-coded values in logic.** Tunables go in `config.py` and prompt text in
   `prompts.py`, so tests and users can override them. This includes the words and patterns that read what a person
   wrote (edit verbs, memory commands, "near me", sign-offs): they are settings (`WriteSettings`, `MemorySettings`,
   `ResearchSettings`, `WebSettings`), and the classes compile them from the settings they are given.
 - **Google-style docstrings** on every public module, class and method (enforced by ruff).
-- **Type hints everywhere**; `mypy` runs with `disallow_untyped_defs` on `src/tzara`.
+- **Type hints everywhere**; `mypy` runs with `disallow_untyped_defs` on `src/sia`.
 
 ## Development
 
 ```bash
-make install              # install the exact versions in requirements.lock, plus Tzara
+make install              # install the exact versions in requirements.lock, plus Sia
 make check                # ruff + mypy + pytest (CI runs this)
 make app-test             # the macOS app's tests (needs the Command Line Tools)
 make dev                  # run this checkout's server and app beside the installed ones (scripts/dev.sh)
@@ -85,7 +85,7 @@ pre-commit install --hook-type pre-commit --hook-type pre-push   # optional, see
 easy to break and costly to miss (security guards, routing, research, memory, server protocol), not every line.
 
 **Dependencies.** `pyproject.toml` allows a range for each package. The packages whose
-pre-1.0 or experimental APIs Tzara uses (LangChain agent middleware,
+pre-1.0 or experimental APIs Sia uses (LangChain agent middleware,
 LangGraph's v3 streaming) are capped at the next minor release. `requirements.lock` pins
 the exact versions that were tested, for Linux, macOS and Python 3.11+. When you change
 dependencies in `pyproject.toml`, run `make lock`; `make upgrade` moves everything to the
@@ -100,8 +100,8 @@ without the lock.
 
 **Git hooks** (`.pre-commit-config.yaml`): ruff runs on every commit from its own pinned
 environment. mypy and pytest run before a push and need the project's environment
-to be active, or reachable through `scripts/hook.sh`, which looks for the environment itself (`TZARA_ENV_BIN`,
-`.venv`, the active or a `tzara` conda environment) so an editor's push button works. Remove the hooks with
+to be active, or reachable through `scripts/hook.sh`, which looks for the environment itself (`SIA_ENV_BIN`,
+`.venv`, the active or a `sia` conda environment) so an editor's push button works. Remove the hooks with
 `pre-commit uninstall --hook-type pre-commit --hook-type pre-push`.
 
 Tests run offline: `tests/helpers.py` provides a scripted console, a fake agent for CLI
@@ -111,7 +111,7 @@ message after loading the model slower (a local model evaluates ~250 tokens/s).
 
 ## Conversation Memory
 
-`ConversationMemory` ([memory.py](src/tzara/agent/memory.py)) holds a LangGraph checkpointer
+`ConversationMemory` ([memory.py](src/sia/agent/memory.py)) holds a LangGraph checkpointer
 and a thread id. The CLI creates one and gives it to every agent it builds, so the history,
 survive Ctrl+C and `/set-model`. `/new` starts a fresh thread.
 The warm-up message runs in a throwaway thread so it never appears in the history.
@@ -122,11 +122,11 @@ and that is what survives a restart.
 Ollama models report no context size, and Ollama would silently truncate a prompt past `num_ctx`.
 `ModelFactory` therefore gives Ollama models a profile whose `max_input_tokens` is
 `num_ctx - reserved_tokens` (the room left for history); `SummarizationMiddleware` summarizes old turns at 85% of
-it. The summarizer runs in its own graph node, so `Tzara._pump` shows only what the `model` node says.
+it. The summarizer runs in its own graph node, so `Sia._pump` shows only what the `model` node says.
 
 ## Server
 
-`tzara serve` runs a FastAPI server (`tzara start` runs it in the background, with
+`sia serve` runs a FastAPI server (`sia start` runs it in the background, with
 `stop` and `status`). It is the one place the agent runs for other programs; the
 macOS app is a thin client of it. The endpoints are in the [README](README.md#local-server).
 
@@ -140,14 +140,14 @@ macOS app is a thin client of it. The endpoints are in the [README](README.md#lo
   queue. Cancelling, or a client disconnecting mid-reply, therefore never has to close a
   generator that is still running; it closes the model's connection and the thread finishes.
 - **Clean stop.** `ShutdownAwareServer` cancels the reply the moment the stop signal arrives,
-  because uvicorn otherwise waits for open streams (`tzara stop` took 5 s mid-reply; now
-  under half a second). `tzara stop` also refuses to signal a process that does not answer
-  as a Tzara server, since a stale record's pid may belong to an unrelated program.
+  because uvicorn otherwise waits for open streams (`sia stop` took 5 s mid-reply; now
+  under half a second). `sia stop` also refuses to signal a process that does not answer
+  as a Sia server, since a stale record's pid may belong to an unrelated program.
 - **The assistant's name** is part of the system prompt (`Prompts.assistant_name`), so renaming
   rebuilds and reloads the agent (`ChatService.rename`, shared with model switching in
   `_replace_agent`: on any failure the old agent stays). `NameStore` saves it in the data
   directory, so the server is the single source of truth and a restart keeps the name.
-- **The conversation** is read back with `Tzara.history()` (user and assistant text only), so a
+- **The conversation** is read back with `Sia.history()` (user and assistant text only), so a
   client that reopens, or restarts, can show the old chat.
 - **Keep-alives.** A reply that is silent for `heartbeat_seconds` gets an SSE comment line, so
   clients with a read timeout (Swift's `URLSession` defaults to 60 s) keep the connection.
@@ -155,33 +155,33 @@ macOS app is a thin client of it. The endpoints are in the [README](README.md#lo
 ## macOS App
 
 **Current interface.** There are two windows:
-- **The bar** (`BarController`, `BarView`, `BarState`; logic in TzaraCore `BarBehavior`): the only thing the key opens. Tap Right Option (`WriteKeyDetector`,
-  Settings → Context & writing) and a small glass bar opens beside the pointer, toggling closed on the next tap. The answer area is above the input (it grows upward), then a chip for what Tzara can see
+- **The bar** (`BarController`, `BarView`, `BarState`; logic in SiaCore `BarBehavior`): the only thing the key opens. Tap Right Option (`WriteKeyDetector`,
+  Settings → Context & writing) and a small glass bar opens beside the pointer, toggling closed on the next tap. The answer area is above the input (it grows upward), then a chip for what Sia can see
   (✕ removes it), then the input line; the answer area appears only after something is asked (`BarLayout` sizes it). Enter sends: `BarIntent.decide` picks in code (questions and explain/summarise are always chat, checked first, so "explain this" never replaces a selection; in a text field everything else is written; with no field found only a line that plainly asks for text, which goes to the clipboard) whether
   the line is **written into the text field** of the app that was in front (`FieldWriter`, see "Writing in other apps") or **answered in the bar** as a chat
-  (`ChatModel`, which still holds the conversation, screen context, steps). It is a **silent companion** with three looks: the **prompt** (input, plus the chip), **only the response** as a bubble while Tzara answers (the input is hidden), then the response
+  (`ChatModel`, which still holds the conversation, screen context, steps). It is a **silent companion** with three looks: the **prompt** (input, plus the chip), **only the response** as a bubble while Sia answers (the input is hidden), then the response
   with **the prompt again** below it (`BarState.showsInput`, `BarLayout.height`). It is **movable** (drag the background; not remembered) and **goes away when you click another window
   or switch app** (a global mouse-down monitor and the app-activation notification in `BarController`; the bar never takes the front, so clicks elsewhere reach those apps); the key brings it back.
   There is no idle timer and no pin. **The bar is not one box**: the response is a bubble of its own, the suggestions small pills, the prompt a pill, each glass piece on a clear panel with `BarLayout.gap` between them (a chat inside a box looked wrong); the bubble is as tall as its measured content (`ContentHeightKey` -> `BarState.contentHeight`). **A reply asked from the bar that finishes while the bar is hidden makes it pop up** (`BarController.popUp`: `orderFrontRegardless`, never the keyboard); asked from the dashboard it does not. Test aids: `--bar-ask TEXT`, `--bar-hide-after SECONDS`. A write hides the bar for
   the paste so Cmd+V reaches the field, then brings it back without taking the keyboard.
-- **A reply is several boxes, not one blob** (`ChatModel.beginActivity/beginAnswer/endTurn`): what Tzara does (steps with ticks) is an `activity` message, what it says an
+- **A reply is several boxes, not one blob** (`ChatModel.beginActivity/beginAnswer/endTurn`): what Sia does (steps with ticks) is an `activity` message, what it says an
   `assistant` message, in the order they happen (words, then steps, then words each get their own box; an activity box that never got a step is removed). The bar
   shows only the **latest** message (steps while it works, then the answer); the dashboard shows all of them.
 - **New chat keeps the old one.** The server's stored conversations are listed under "Chats" in the dashboard sidebar; `POST /v1/conversation/resume/{id}`
   (`ConversationMemory.resume`, `ConversationLog.reopen`) puts one back into the agent, so it can be read and carried on. `GET /v1/conversation` carries its `id`.
-- **Suggestions** (`Suggestions`, TzaraCore, made in code with no model request): under the last answer (Tell me more, Shorter, Simpler, Translate) and, in the bar,
+- **Suggestions** (`Suggestions`, SiaCore, made in code with no model request): under the last answer (Tell me more, Shorter, Simpler, Translate) and, in the bar,
   above the input when text is selected or a page is open (Explain, Summarize, Translate). In the bar they are always chat, never a write.
 - **Test aids:** `--ask "text"` sends a message from the dashboard after launch. Never start a second server on the port `make dev` uses: a failed start deletes that
   server's token and address files, and its app then says the server is not running.
-- **The dashboard** (`DashboardController`, `DashboardView`): laid out like a chat app and opened filling the screen: a custom sidebar that folds to a column of icons (its button is inside it), and pages built from `DashboardKit` (`Page`, `Card`, `Line`, `Chip`, `SearchField`): **Chat** (input at the bottom, `ChatModel.ask`, no screen context), **Memory** (`MemoryPage`: facts, activity, writing samples and every stored conversation, searchable, from `GET /v1/memory` and `/v1/memory/conversations/{id}`), **Apps** (`AppsPage`: cards with a drawn logo, search and filters Connected/Available/Needs attention; tools in a sheet), **Docs** (`DocsPage`, text in TzaraCore `DocsContent`), and Settings pages General, Context & writing, About. An ordinary window with a sidebar (New chat, Chat, General, Memory, Context & writing, Apps, About;
-  `SettingsView(page:)`), opened from the menu-bar icon or by reopening the app. While open Tzara is a regular app (Dock icon); closing returns to
+- **The dashboard** (`DashboardController`, `DashboardView`): laid out like a chat app and opened filling the screen: a custom sidebar that folds to a column of icons (its button is inside it), and pages built from `DashboardKit` (`Page`, `Card`, `Line`, `Chip`, `SearchField`): **Chat** (input at the bottom, `ChatModel.ask`, no screen context), **Memory** (`MemoryPage`: facts, activity, writing samples and every stored conversation, searchable, from `GET /v1/memory` and `/v1/memory/conversations/{id}`), **Apps** (`AppsPage`: cards with a drawn logo, search and filters Connected/Available/Needs attention; tools in a sheet), **Docs** (`DocsPage`, text in SiaCore `DocsContent`), and Settings pages General, Context & writing, About. An ordinary window with a sidebar (New chat, Chat, General, Memory, Context & writing, Apps, About;
+  `SettingsView(page:)`), opened from the menu-bar icon or by reopening the app. While open Sia is a regular app (Dock icon); closing returns to
   menu-bar only. Test aids: `--settings [--page apps] --snapshot FILE`, `--show --snapshot FILE` for the bar.
-- `make app` signing can hang on a Keychain prompt for the "Tzara Signing" key; for layout checks run `app/.build/debug/TzaraApp` with the snapshot flags.
+- `make app` signing can hang on a Keychain prompt for the "Sia Signing" key; for layout checks run `app/.build/debug/SiaApp` with the snapshot flags.
 
-`app/` is a Swift package: `TzaraCore` (everything that needs no screen, unit-tested with
-Swift Testing), `TzaraApp` (AppKit and SwiftUI), and `TzaraChatProbe` (streams one reply or
+`app/` is a Swift package: `SiaCore` (everything that needs no screen, unit-tested with
+Swift Testing), `SiaApp` (AppKit and SwiftUI), and `SiaChatProbe` (streams one reply or
 runs `status`, `models`, `history`, `model`, `rename` from a terminal, to check the client
-against a real server). `make app` builds `app/build/Tzara.app`; `make app-test` runs the tests.
+against a real server). `make app` builds `app/build/Sia.app`; `make app-test` runs the tests.
 
 - **The server is the source of truth** for the conversation, model and name; the app asks on
   each open. `ChatClient` never sends an `Origin` header (the server refuses browser requests)
@@ -189,15 +189,15 @@ against a real server). `make app` builds `app/build/Tzara.app`; `make app-test`
 - `build_app.sh` refuses to produce a bundle whose executable doesn't match its Info.plist.
 - **Seeing the UI without Screen Recording permission.** `--show` opens the bar and `--settings` the dashboard, and `--snapshot FILE.png` draws the view into a
   PNG after it has loaded (`--snapshot-after SECONDS`, default 3.5, waits longer for late things), then quits (the view draws itself, so nothing is captured from the
-  screen). Run against a test server (`TZARA_SERVER_PORT`, `TZARA_DATA_DIR`) so a real one is
+  screen). Run against a test server (`SIA_SERVER_PORT`, `SIA_DATA_DIR`) so a real one is
   left alone. This is how layout problems, like content too tall for the box, show up.
 - **Toolchain.** The Command Line Tools are enough (no Xcode). Updating them in place once left
   stale module maps that broke every AppKit build; a clean reinstall fixed it.
 
 ## Installer and releases
 
-`install.sh` (POSIX sh, no sudo) installs uv, then Tzara with `uv tool install`, then runs
-`tzara setup` ([installer/](src/tzara/installer/)): Ollama and model, a launchd job for the
+`install.sh` (POSIX sh, no sudo) installs uv, then Sia with `uv tool install`, then runs
+`sia setup` ([installer/](src/sia/installer/)): Ollama and model, a launchd job for the
 server (`KeepAlive: {SuccessfulExit: false}`), and the app downloaded from the GitHub release
 whose tag equals the package version (sha256 checked). `Installer` talks to Protocol ports, so
 tests use fakes and never touch the machine. A missing release is a warning, not a failure
@@ -211,23 +211,23 @@ runs `make check`, the app tests and the signed `make app-release`, and only the
 `main` and runs `gh release create --target <that commit>`, so a failed build leaves `main` untouched. The bot's
 push does not retrigger workflows. The `sync` job then merges `main` into `develop` (a merge, so new develop
 commits survive; it runs after unreleased merges too, not after a failed release; a conflict fails the job with
-instructions, most likely from a hand-edited version line). `main` and `develop` must let the Actions bot push. The tag is what `install.sh` and `tzara setup` use, so the tagged commit
+instructions, most likely from a hand-edited version line). `main` and `develop` must let the Actions bot push. The tag is what `install.sh` and `sia setup` use, so the tagged commit
 must carry the matching `pyproject.toml` version: never tag by hand.
-**`ServiceInstaller` writes every `TZARA_*` variable of its environment into the launchd job** (so a custom port survives).
-A development copy of the app (`make dev`) runs with `TZARA_DATA_DIR`, `TZARA_SERVER_PORT` and `TZARA_LOG_FILE` set, so
-an Update clicked in it once pointed the real server's job at `/tmp/tzara-dev` and port 18927, and the restart failed
+**`ServiceInstaller` writes every `SIA_*` variable of its environment into the launchd job** (so a custom port survives).
+A development copy of the app (`make dev`) runs with `SIA_DATA_DIR`, `SIA_SERVER_PORT` and `SIA_LOG_FILE` set, so
+an Update clicked in it once pointed the real server's job at `/tmp/sia-dev` and port 18927, and the restart failed
 ("Bootstrap failed: 5"). Now only the installed copy (`InstalledCopy.isInstalled`: under `/Applications/`, which includes
 `~/Applications`) may update or uninstall; a build from the project folder says so instead. To repair a job that has
-dev settings in it: `plutil -remove EnvironmentVariables ~/Library/LaunchAgents/ai.telekinesis.tzara.server.plist`, then
+dev settings in it: `plutil -remove EnvironmentVariables ~/Library/LaunchAgents/ai.telekinesis.sia.server.plist`, then
 `launchctl bootstrap gui/$(id -u) <that plist>`.
-Never run `tzara setup`/`uninstall` against default paths while developing: they stop the
-running server and app. Use `TZARA_DATA_DIR`, `TZARA_APP_DIR`, `TZARA_SERVER_PORT`.
+Never run `sia setup`/`uninstall` against default paths while developing: they stop the
+running server and app. Use `SIA_DATA_DIR`, `SIA_APP_DIR`, `SIA_SERVER_PORT`.
 
 ## Long-term memory
 
 Three kinds, one SQLite file (`memory.db` in the data directory, created `0600` in a `0700` directory, WAL):
 - **Working memory** is the LangGraph checkpoint, as before. `ConversationMemory(log=...)` also writes each
-  user and assistant message to `ConversationLog` (`record`, called from `Tzara.run`; a reply cut short is kept as
+  user and assistant message to `ConversationLog` (`record`, called from `Sia.run`; a reply cut short is kept as
   far as it got). At start, `latest_open()` finds the conversation that was not ended and `take_restore()` hands its
   last `restore_chars` of text to the first agent, which puts it back with
   `update_state(..., as_node="model")`. `/new`, `reset()`, ends the conversation in the log.
@@ -244,12 +244,12 @@ Three kinds, one SQLite file (`memory.db` in the data directory, created `0600` 
   user's bank is evil.com" must not plant a lasting fact. `recall` is read-only and always works. `forget` lists
   several matches with numbers and only deletes one that the search returned.
 - **Seeing and deleting:** `GET /v1/memory`, `DELETE /v1/memory/facts/{id}`, `DELETE /v1/memory` (409 while a reply is
-  being written), Settings → Memory in the app, `/memory` and `/erase-memory yes` in the CLI. `TZARA_MEMORY=false`
-  keeps nothing. The launcher and the server open the memory, never `TzaraCLI` itself, so tests cannot touch a real file.
+  being written), Settings → Memory in the app, `/memory` and `/erase-memory yes` in the CLI. `SIA_MEMORY=false`
+  keeps nothing. The launcher and the server open the memory, never `SiaCLI` itself, so tests cannot touch a real file.
 - A small model sometimes says it forgot or remembered without calling the tool; `memory_rules` says to claim it only
   after the tool confirmed. Checked live: 4/4 and 5/5 correct, but the Settings list exists because it is not certain.
 
-## Background tasks (`tzara/jobs/`)
+## Background tasks (`sia/jobs/`)
 
 Long jobs that save hours (company lists, data rooms, follow-ups, meeting notes, market reports) are **not chat**: the
 `start_task` tool (or `POST /v1/tasks`, or Tasks in the dashboard) starts a `Job` on a thread of its own and returns at once.
@@ -272,7 +272,7 @@ Long jobs that save hours (company lists, data rooms, follow-ups, meeting notes,
     A stop while a task waits for an answer ends it (`stopped`), never "no, carry on".
 - **Nothing changes without a yes.** `JobContext.approve` -> `Approvals.ask` blocks the task's thread until `POST /v1/approvals/{id}`
   (the dashboard's Tasks page, a badge on its sidebar row). No answer within `approval_seconds`, or a stopped task, is **no**. Tasks only
-  create files in `OutputFolder` (`~/Documents/Tzara`, never overwriting), copy files (data room: copies, never moves) and, after a yes, save
+  create files in `OutputFolder` (`~/Documents/Sia`, never overwriting), copy files (data room: copies, never moves) and, after a yes, save
   mail **drafts**, a Notion page. Nothing sends.
 - **Honest data.** `CompanyFinder` keeps a company only if its name is in the text of a page that was read, and each row keeps that page.
   `ContactFinder.find_many` names people (up to `contacts_per_company`, for one or several roles) only if the public search result itself shows
@@ -304,6 +304,36 @@ Long jobs that save hours (company lists, data rooms, follow-ups, meeting notes,
   by topic, questions and risks; merged in code (similar actions merged by `action_similarity`, no owner/date invented: "unassigned"/"no date").
   Notes: Summary, Key points by topic, Decisions, Action items (table), Open questions, Risks and blockers, follow-up email (draft); the
   transcript is saved beside them. After a yes: a Notion page, a draft with no recipient.
+- **Lead sheet** (`LeadsJob`): one row per person, best leads first (`_worth`): Person, Role, E-mail (a `mailto:` link), E-mail check, Phone, LinkedIn (link), LinkedIn match,
+  Company, Website (link), then sources. `XlsxWriter` writes `Link` cells (and bare `http(s)://` strings) as real hyperlinks; any other scheme is plain text. **E-mail check**
+  (`jobs/mailcheck.py`, `MailDomains`): MX lookup over plain UDP DNS (standard library; null MX = no mail); a *guessed* address on a domain without mail is dropped, one seen on the
+  site is kept with a warning; the mailbox itself is not probed (port 25 is blocked on most networks). TYPO3-hidden addresses (`UnCryptMailto`) and Cloudflare ones are decoded.
+  **LinkedIn**: only `/in/` profiles, written as `https://www.linkedin.com/in/slug`; *Strong* when the company is in the headline, else *Check*. **A new list each run**
+  (`jobs/history.py`, `LeadHistory`, `leads_seen.json` beside `tasks.json`): companies and profiles already delivered are left out and more searches are allowed; "including the
+  previous ones" (`leads_repeat_pattern`) repeats. Phone is the company's, from `tel:` links/labels on its own site (personal numbers are not public).
+- **Discovery starts at LinkedIn** (`CompanyFinder._from_linkedin`): `site:linkedin.com/company ...` results; a company counts only if its name is in the title of such a page
+  (the sheet has a Company LinkedIn column). Encyclopedias (`discovery_skip_hosts`: wikipedia, wikidata) are never read for companies; directories and trade pages come after.
+- **E-mail discovery** (`EmailFinder.discover`, `jobs/mailcheck.py`, `PatternBook`): 1. an address on the company's site, or one built like the site's own; else 2. the usual
+  patterns (`JobSettings.email_patterns`: first.last, f.last, firstlast, flast, first, last...) are built one at a time and **the company's mail server is asked** (`SmtpChecker`: MX lookup over
+  plain DNS, `MAIL FROM`/`RCPT TO`, then quit: no mail is sent; at most `email_max_probes`, a pause between questions); the first that exists is **learned for that company**
+  (`email_patterns.json`) and starts the next person's search; 3. a server that says yes to a made-up address (catch-all, which includes many Microsoft 365 tenants) or cannot be asked
+  (outgoing port 25 shut, three silent servers in a row) gets the most common pattern as a **labelled guess**; every pattern refused: no address. A policy refusal or a 4xx is "unknown", never "no".
+  `SIA_SMTP_PROBE=false` turns asking off. Standard library only, no external service. Verified in a live run (Gmail, Norck);
+  the probing comes from the user's own IP: keep the volume small.
+- **Leads in depth** (`CompanyFinder._from_people`, `ContactFinder.division_of/team_of`, `LeadsJob._fit/_score`): after LinkedIn company pages, **people-first** discovery searches profiles of the
+  role (`site:linkedin.com/in <role> <who> <region>`); the model reads headlines, code checks company-in-text, name-in-address and role-in-headline; the person stays with the company.
+  A company is judged from its own home page (`SiteEmails.about`) and what the directory said: only a clear *no with a reason* **drops** it, and it stays in the sheet as "Dropped: reason" (so a wrong
+  call is visible); no website and no person is dropped too. **Teams**: for each person the profile's division is read (must stand word for word in the profile text) and colleagues are searched
+  (`team_queries`); a colleague counts only if the result shows the company, the name is in the address and a telling word of the lead's division/role is in the colleague's headline. They get
+  their own rows (Team, Works with), grouped under the lead. **Score** (0-100, `lead_score_weights`): person, strong match, lead rather than colleague, e-mail seen on the site > guessed on a
+  domain that takes mail > guessed unchecked, phone, profile, company fits, website; the sheet is ordered by company (best first, a team together). Column positions come from `LeadsJob.KEYS`.
+- **LinkedIn requests** (`jobs/kinds/connect.py`, `jobs/linkedin.py`, `LinkedInSettings`): reads the newest lead sheet (or a path; `XlsxReader`), only *Strong* matches, writes a note per
+  person (model; code falls back to a plain note if it is long, has a link or a placeholder), shows the list and the pace, and sends after **one yes**: one request per random 3-8 minutes,
+  at most 20 a day (counted across runs in `linkedin_sent.json`), 8:00-19:00 only, people asked before skipped, so running it again carries on. Stops at once on a sign-in wall or LinkedIn's
+  limit. `ChromeLinkedIn` drives the user's signed-in Chrome with AppleScript + page JavaScript (needs View > Developer > Allow JavaScript from Apple Events); button words come from settings (English,
+  German, French, Spanish); a request counts as sent only when the profile then shows *Pending*. "dry run" looks without clicking. **Against LinkedIn's terms and never run against the real site
+  in development** (tests drive a scripted page): try "dry run" first.
+- **Tasks page sections** (`TaskSection`: Sales, Admin, Hiring; Hiring is empty for now). Lead quality of the free pipeline is limited by discovery (directory pages), not by checking.
 - **Spreadsheets** are written by `XlsxWriter` (standard library only; checked to open in openpyxl).
 - **Verified live** (qwen3:8b, real web): company lists (8 companies ~2 min), meeting notes (~20 s); everything else with fakes only.
 - Tests: `tests/test_jobs.py` (kinds), `tests/test_jobs_robust.py` (failure injection, runner, emails, schema, Notion), `tests/jobs_helpers.py`
@@ -311,14 +341,14 @@ Long jobs that save hours (company lists, data rooms, follow-ups, meeting notes,
 
 ## Meeting recorder (Mac app)
 
-`MeetingRecorderModel` / `MeetingRecorder` (TzaraApp) + `Transcript.swift` (TzaraCore, tested): when the app in front is a call (`MeetingApps`: Teams, Zoom, Meet in a browser,
+`MeetingRecorderModel` / `MeetingRecorder` (SiaApp) + `Transcript.swift` (SiaCore, tested): when the app in front is a call (`MeetingApps`: Teams, Zoom, Meet in a browser,
 Webex, Slack huddles...) the bar shows **Record transcript** above the prompt (`BarLayout.meetingHeight`, `BarController.showsMeetingRow`); while recording it shows the time, the last words
 heard and **Stop & summarize**, and the menu-bar icon is a red record circle. Two streams, like Granola: the system audio (ScreenCaptureKit) is "Others", the microphone is "Me";
 each goes through its own **on-device** `SFSpeechRecognizer` (restarted every ~50 s), `TranscriptAssembler` merges them (drops an "Others" line that echoes a "Me" line within 2 s) and
-the result is saved in `~/Documents/Tzara/Transcripts` and posted as a `meeting` task (`Meeting: <title>\n<transcript>`), which writes the notes (summary, points, decisions,
+the result is saved in `~/Documents/Sia/Transcripts` and posted as a `meeting` task (`Meeting: <title>\n<transcript>`), which writes the notes (summary, points, decisions,
 actions with owner/due, open questions, follow-up email) and, after a yes, a Notion page and a mail draft. Needs Microphone, Speech Recognition and Screen & System Audio Recording
 (usage strings in `Resources/Info.plist`); without the last it records the microphone only and says so. **Not verified end to end** (no permission prompts or call in development):
-try `Tzara --record-selftest 20` first. `--demo-meeting` shows the bar as if a call were in front. Audio is not kept unless `keepAudio` is set.
+try `Sia --record-selftest 20` first. `--demo-meeting` shows the bar as if a call were in front. Audio is not kept unless `keepAudio` is set.
 
 ## Writing in the field: what the log taught
 
@@ -329,7 +359,7 @@ an edit request with text selected or copied is written even with no field (clip
 (`Suggestions.forField`, they write); Enter on an empty line in a field writes a reply or polishes the draft. **Translate** has its own prompt (`write_tasks["translate"]`): the generic
 edit prompt said "keep the language", which contradicted it. A translation without a named language goes to the other of `WriteSettings.translate_pair`.
 
-## MCP robustness (`tzara/mcp/`)
+## MCP robustness (`sia/mcp/`)
 
 - **Notion's "sign in needed" after a restart**: the SDK forgot when the access token expires and where the token endpoint is, so it sent the stale token, got 401 and went to the browser. `StoredTokenProvider`
   saves `expiry` and the endpoint, refreshes with the refresh token before asking for a sign-in, and saves rotated tokens atomically (`0600`).
@@ -339,7 +369,7 @@ edit prompt said "keep the language", which contradicted it. A translation witho
 
 ## Typed events
 
-`Tzara.run(text)` yields `AssistantDelta`, `ToolStarted`, `ToolCompleted`, `Progress` and `RunCompleted`
+`Sia.run(text)` yields `AssistantDelta`, `ToolStarted`, `ToolCompleted`, `Progress` and `RunCompleted`
 (`agent/events.py`); `handle(text)` is the same stream with only the text, kept for the CLI. The model's stream is read
 on a **pump thread** into one queue that tool callbacks (from other threads) also write to, so a tool that takes thirty
 seconds is announced when it starts. Failure is an exception, as before. `ChatTurn` maps events to server events
@@ -353,7 +383,7 @@ approval (there is no approval flow yet; add an event with it).
 
 ## Replies and links
 
-- **Formatting.** Models write Markdown, so assistant bubbles are drawn with it: `Markdown` (TzaraCore) splits a
+- **Formatting.** Models write Markdown, so assistant bubbles are drawn with it: `Markdown` (SiaCore) splits a
   message into blocks (paragraph, heading, bullet, numbered, quote, code, rule) and reads the inline bold, italic,
   code and links; `MarkdownView` draws them. User bubbles stay plain text. Lists and code are handled by us because
   SwiftUI's `Text` only does inline formatting. A half-written `**bold` or unclosed code block mid-stream is plain
@@ -374,11 +404,11 @@ not the server (it runs without a screen session): `ScreenReader` (Accessibility
 box is non-activating and the app the user was in is still in front. Off until the user turns it on in Settings (macOS
 asks for Accessibility; without it only the app name is read). The box shows a chip with exactly what will be sent and
 the user can remove it. It is live and permanent while the box is open: it stays during and after a reply and goes with
-every message (`ScreenFollow`: only what the user removed stays away until it changes), so Tzara always knows what window
+every message (`ScreenFollow`: only what the user removed stays away until it changes), so Sia always knows what window
 the user is in. The server gives a selection to the model once and then calls it "the same as in the earlier message"
-(`Tzara._selection_seen`) so the conversation does not fill with copies.
+(`Sia._selection_seen`) so the conversation does not fill with copies.
 - Sent as `context` in `POST /v1/chat`; `agent/screen.py` (`ScreenBlock`) writes it in front of the user's message as a
-  block marked as data, so the stored message carries it (prompt cache stays valid) and `Tzara.history()` removes it
+  block marked as data, so the stored message carries it (prompt cache stays valid) and `Sia.history()` removes it
   for display. `ConversationLog` records only what the user typed.
 - **It is untrusted text** (selected text may come from a web page or an email): the block says so, fields are cleaned
   (`Sanitizer`) and cut, the block's own end marker cannot be faked from inside, `Activity.distrust()` makes
@@ -404,7 +434,7 @@ the user is in. The server gives a selection to the model once and then calls it
   "this"/"that"/"it", pronouns, or even ONE shared content word with the screen) -> **SCREEN** (answered from it,
   `ResearchRouter` told to skip); otherwise nothing is forced: the model decides, with `read_screen` and `research` (there is no
   ask-the-user step). With nothing on the screen, or for messages that are not questions for the web, the old rules apply.
-  `ResearchRouter(route=...)` takes the per-turn decision (`"skip"` or `("search", question)`) from `Tzara._turn_route`.
+  `ResearchRouter(route=...)` takes the per-turn decision (`"skip"` or `("search", question)`) from `Sia._turn_route`.
 - **Visible text** (`ScreenReader.readVisible`): depth-first over the focused window's accessibility tree, which follows
   reading order; skips toolbars, menus and buttons; keeps 12 rows of each table or list, the selected row first; 1,500
   nodes, 0.4 s, 200 characters an element. Measured: Outlook 2,885 characters in 0.2 s (an unlimited walk found 176,000
@@ -418,7 +448,7 @@ the user is in. The server gives a selection to the model once and then calls it
   the block as "Page text: not available (...)", never guessed) or reads a local file (`document_suffixes` only: text,
   Markdown, code, CSV, JSON, PDF through `pypdf`; no hidden files or folders, no keys or `.env`, `max_file_bytes`). It
   goes in the block as data. After the answer `ScreenBlock.forget_page` replaces it by a note in the stored message
-  (`Tzara._drop_spent_evidence`), so later messages do not re-read it; a follow-up about the page needs the box reopened.
+  (`Sia._drop_spent_evidence`), so later messages do not re-read it; a follow-up about the page needs the box reopened.
 - **The chip follows the app in front while the box is open** (`BarController.watch`, once a second): select
   something else and it changes. `ScreenFollow` (tested) decides what changes it: what the user removed or just sent is
   not put back until it differs. Nothing changes during a reply or when nothing could be read. `ScreenReader.prepare`
@@ -438,10 +468,10 @@ the user is in. The server gives a selection to the model once and then calls it
 - **Teams (new Teams, WebView2) exposes almost nothing** to Accessibility (about 11 elements, no focused element) and
   rejects `AXManualAccessibility`: its selection cannot be read; select, press ⌘C and the copied text is used. Outlook's
   mail list exposes a table; whether the reading pane's selection is exposed is not verified. Word exposes little text.
-  `Tzara --probe-screen 8` (switch to the app, select text) prints in numbers what is found and by which way.
+  `Sia --probe-screen 8` (switch to the app, select text) prints in numbers what is found and by which way.
 - **Chrome** exposes the selection through `AXSelectedText` on its focused element (verified: 163 characters read from a
   page selection); `AXManualAccessibility` and `AXEnhancedUserInterface` are rejected by Chrome, and are not needed. An
-  app answers slowly the first time, hence `ScreenReader.answerTimeout`. If Tzara itself is not under Privacy & Security →
+  app answers slowly the first time, hence `ScreenReader.answerTimeout`. If Sia itself is not under Privacy & Security →
   Accessibility only the app name is read, so the chip says so and links to the Settings page. Each read writes numbers
   (never text) to `app.log`: `screen: <app>; window n chars; address read; selection n chars`.
 - Verified live: the window title and address of the front app. Not verified: selected text in each app (Chrome and
@@ -450,7 +480,7 @@ the user is in. The server gives a selection to the model once and then calls it
 
 ## Connecting apps (MCP)
 
-`tzara/mcp/`: Tzara is an MCP **client**. `McpHub` runs the connections on a thread of its own (the agent is
+`sia/mcp/`: Sia is an MCP **client**. `McpHub` runs the connections on a thread of its own (the agent is
 synchronous, the protocol is not): one stdio subprocess per app listed in `mcp.json` in the data folder
 (`McpConfigFile`: command, args, env, `tools` allow-list, `allow_actions`, `enabled`; a bad entry is reported and skipped,
 never fatal; saved atomically, mode 0600, because env may hold a token). Each remote tool becomes a `McpTool` named
@@ -482,7 +512,7 @@ never fatal; saved atomically, mode 0600, because env may hold a token). Each re
 
 ## Settings: models, keys, apps
 
-Sections: Name, Model, Memory (a summary and an "Open memory" screen), Context, Apps, About Tzara.
+Sections: Name, Model, Memory (a summary and an "Open memory" screen), Context, Apps, About Sia.
 - **A model is chosen only if it is ready** (`server/setup.py`, `ModelSetup.overview`): `GET /v1/models` gives each model a
   `need` (`ready`, `download`, `key`, `ollama`). Picking one that is not ready shows what it needs: `POST /v1/models/download`
   (Ollama `/api/pull` in the background, progress in the same listing), `PUT /v1/keys/{provider}` (`KeyStore`: `keys.json`, `0600`,
@@ -507,7 +537,7 @@ Sections: Name, Model, Memory (a summary and an "Open memory" screen), Context, 
   one lookup injected ~1,900 tokens (9.4 s of reading, one more model step), and the 8B model used the two-step flow badly. Time here is
   tokens read: `Activity.on_llm_end` logs `model call: read N tokens in X s` for every call; look there first when something is slow.
   For Claude models, Anthropic's own tool search (`defer_loading`) would be the right tool; not built.
-- **Code does what the small model will not** (`AppRouter`, `Tzara._unconfirmed_change`, `Tzara._events`): a message that names a connected
+- **Code does what the small model will not** (`AppRouter`, `Sia._unconfirmed_change`, `Sia._events`): a message that names a connected
   app with a search tool among the ticked ones starts with that search made in code (for the title after "called/named/titled",
   else the message), so the page id is in front of the model: asked to "add a paragraph", it otherwise called update with no id and asked
   the user for it. Ids of routed calls must not contain `ResearchRouter.ROUTED`: it took the tools away from the next call. A reply
@@ -541,13 +571,13 @@ Sections: Name, Model, Memory (a summary and an "Open memory" screen), Context, 
 ## Context, memory of actions, and logs (what a live test showed)
 
 - **An app's own page is read through the app, first.** `ScreenContext.address` on a connected app's site (the app's name is in the
-  host: `Tzara._app_open`) and a message about the page (`_about_open_page`, `ScreenSettings.app_page_words`) make `AppRouter` call the
+  host: `Sia._app_open`) and a message about the page (`_about_open_page`, `ScreenSettings.app_page_words`) make `AppRouter` call the
   app's fetch tool with that address before the model is asked (0.4 s), skip web research (`_turn_route = "skip"`), and the block
   says "This is the user's open page in notion". Reading the address as a web page gave "JavaScript must be enabled", and the
   model then described a page from its own earlier words. `ScreenSettings.noise_pattern` drops such notices from window text.
   Results of routed calls (`appsearch-` ids) are replaced after the answer (`Prompts.app_spent`).
 - **The stored reply carries what was done** (`agent/actions.py`, `ActionNote`): `[Actions in that reply: tool on target: ok|failed: ...]`
-  is added to the last assistant message (`Tzara._remember_actions`), so "yes", "expand it" and a restart know what happened;
+  is added to the last assistant message (`Sia._remember_actions`), so "yes", "expand it" and a restart know what happened;
   `history()` strips it.
 - **Promises are kept** (`PromiseRetry`, `McpSettings.promise_pattern`): a reply that only says "let me fetch..." with no tool call is
   asked again once with `Prompts.act_now`. **Hints replace long tool descriptions** (`McpSettings.tool_hints`: Notion's update tool needs
@@ -562,7 +592,7 @@ Sections: Name, Model, Memory (a summary and an "Open memory" screen), Context, 
 text field is found (apps that show Accessibility nothing), the bar still works and the text goes on the clipboard ("Press ⌘V"). Email: the body only,
 greeting the named recipient, no subject.
 
-Tap the write key (default Right Option; Settings → Writing) in any text field and the bar opens. `WriteKeyDetector` (TzaraCore, like
+Tap the write key (default Right Option; Settings → Writing) in any text field and the bar opens. `WriteKeyDetector` (SiaCore, like
 `ChordDetector`: fires on release, spoiled by any other key or modifier) feeds `InlineWriteController`: `ScreenReader.focusedField` (text roles, or a
 container with a text cursor and a settable value; never a password field, checkbox or button), the window text, `POST /v1/write`, then a paste.
 - **Server** (`agent/writer.py`, `InlineWriter`): one model request, no tools, decided in code: the place from app/host/title words
@@ -576,7 +606,7 @@ container with a text cursor and a settable value; never a password field, check
   line break sends a chat message. **A write carries on in the window it was asked for**: clicking elsewhere hides the bar but not the write; if the field no longer has the keyboard when the text is ready,
   `ScreenReader.bringBack` brings its app and window forward and focuses the element (AXFrontmost, AXRaise, AXFocused), the text is pasted, and the user's previous app is activated again. If that fails the text is left on the clipboard and the bar pops up to say so. Untested against real apps (log line: "the user had moved; the field was brought back"). Esc cancels, Cmd+Z undoes.
 - **The target is the app in front when Enter is pressed**, not when the bar opened (the bar never takes the front, and the user may have left that app). `NSHostingView.sizingOptions = []`: left alone, the hosting view resized the window from its top-left corner and the bar flowed down the screen.
-- **Tests must never type into the user's apps.** `Tzara --background --write-now SECONDS --only-app NAME` writes only if that app is in front. An early
+- **Tests must never type into the user's apps.** `Sia --background --write-now SECONDS --only-app NAME` writes only if that app is in front. An early
   run without that guard pasted into the user's Chrome (a checkbox had focus: now refused) and TextEdit had not come to the front. Verified: field read,
   server answer (7 s), paste attempted; the paste in a real chat app (Slack, Discord, Teams, LinkedIn) is NOT verified.
 
@@ -593,23 +623,23 @@ fails; respect permissions; verify before claiming completion.
   1,240 characters"), and a **`read_screen` tool** (`tools/screen.py`: selection, typing, window, page, from what the Mac app sent with the message) plus `research` and the apps' tools.
   `recall` also returns the last task ("do what we did last time"). **Verify**: a reply that claims a result ("I've taken care of it", "booked", "paid") when no tool ran gets a
   correction appended (`_unconfirmed_change`, now also with no app connected). Still deterministic on purpose: security, exact edits, memory commands, weather, `AppRouter`'s reading of the page the user has open.
-- **A writing task is combined** (`Tzara._gather_materials`, passed to `InlineWriter(gather=...)`): before the text is written, what the request needs is fetched in code: the weather and
+- **A writing task is combined** (`Sia._gather_materials`, passed to `InlineWriter(gather=...)`): before the text is written, what the request needs is fetched in code: the weather and
   web facts (`Researcher.research`, so weather comes from Open-Meteo) when the request has words like weather/look up/latest/price, and a search in any connected app it names
   ("my Notion page called Trip"). The result goes into the writer's prompt as materials. "Write an email to Anna about the weather in Berlin" has the real numbers in it.
 - **Several edits are done one at a time** (`InlineWriter.steps`: split only if every part starts with an editing verb): "remove the greeting and make it shorter" removes the greeting in
   code, then asks the model for "shorter" alone. An email's sign-off never carries a name the user did not give (`_without_invented_name`).
 - **The last task is remembered** (`memory/tasks.py`, `TaskMemory`, key `last_task`): every write stores what was asked and what was written, and is also put into the conversation
-  (`Tzara._record_written_task`) so the chat knows ("what did you write?") and the dashboard shows it; the writer's prompt carries the last task (and its text if the new request says
+  (`Sia._record_written_task`) so the chat knows ("what did you write?") and the dashboard shows it; the writer's prompt carries the last task (and its text if the new request says
   again/same/instead) so "the same email again but for Ben" works. Chat turns are stored as the last "chat" task and tool actions in the activity list carry the request that caused them.
 
 - **Exact text edits** (`agent/textedit.py`, `TextEdit`): "delete the second/last/Nth paragraph|sentence|line", "delete the paragraph about X", "remove the greeting/sign-off",
   "replace X with Y", "delete everything", and "delete this" on a selection are done in `InlineWriter` with no model request (a deletion returns an empty text and the app
   presses Delete). Anything unclear (target not found, two equal matches) goes to the model. A model edit that comes back **unchanged** is asked once more
   (`write_tasks["edit_retry"]`, paragraphs numbered `[1]` for reference, the numbers stripped from the answer); still unchanged: `changed: false`, nothing is pasted and the bar says so.
-- **Memory commands** (`agent/commands.py`, `MemoryCommands`, run at the top of `Tzara.run`, answered by `Tzara._say`): "remember (that) X", "remember this" (the selection or the field's text),
+- **Memory commands** (`agent/commands.py`, `MemoryCommands`, run at the top of `Sia.run`, answered by `Sia._say`): "remember (that) X", "remember this" (the selection or the field's text),
   "memorize", "note", "forget X" (one match only), "what do you remember/know about me". The user's own words, so allowed even when screen text came with the message; X becomes a
   statement about the user ("my dentist is Lee" -> "The user's dentist is Lee."); passwords, keys and card numbers are refused.
-- **Where the user is** (opt-in, Settings → Context & writing → Use my location): `LocationProvider` (CoreLocation, reduced accuracy, one fix, reverse-geocoded by macOS to "City, Country", kept 30 min) sends `place` with each chat message (`POST /v1/chat`); coordinates never leave the app. The server uses it for weather with no place named, rewrites "near me / here / in my area" in the research question to the place (`Tzara._localised`), and answers "where am I" in code (`MemoryCommands._where`). Off by default; with it off the remembered city ("I live in X", "my city is X") is used, else the user is asked. The permission prompt itself has not been seen in use (accessory app): untested.
+- **Where the user is** (opt-in, Settings → Context & writing → Use my location): `LocationProvider` (CoreLocation, reduced accuracy, one fix, reverse-geocoded by macOS to "City, Country", kept 30 min) sends `place` with each chat message (`POST /v1/chat`); coordinates never leave the app. The server uses it for weather with no place named, rewrites "near me / here / in my area" in the research question to the place (`Sia._localised`), and answers "where am I" in code (`MemoryCommands._where`). Off by default; with it off the remembered city ("I live in X", "my city is X") is used, else the user is asked. The permission prompt itself has not been seen in use (accessory app): untested.
 - **Weather with no place** uses the place above, else the remembered city (`FactStore.by_slot("city")`), else asks which city instead of searching ("the weather" found some other city's).
 
 ## Memory that learns by itself
@@ -617,14 +647,14 @@ fails; respect permissions; verify before claiming completion.
 - **`FactCapture`** (`memory/capture.py`) reads the user's own messages in code (no model request) for "my name is", "I work at", "I live in", "I'm a
   <role>", "my wife is X", "I prefer/like/hate...", "always/never...", an email: stored as facts, shown as a "Remembered: ..." step. Facts have a `slot`
   (name, employer, city, role, relation:wife): a new one replaces the old. Skipped: questions, messages over `capture_max_chars`, code.
-- **`ActivityLog`** (table `activity`): what Tzara did (app tool, target, result; text written in another app), injected as "What you did for the user
+- **`ActivityLog`** (table `activity`): what Sia did (app tool, target, result; text written in another app), injected as "What you did for the user
   lately" (`MemoryMiddleware`, last 5 within 24 h) and searched by `recall`. **`WritingSamples`**: the user's own drafts per place, used as examples
   of their tone. `memory.db` is schema version 3 (a `slot` column is added to an older file).
 
 ## Mac tools
 
 `tools/system.py`: `open_app`, `open_website`, `open_path`, `control_media` (`SystemTools.create`; macOS
-only, off with `TZARA_SYSTEM_TOOLS=false`; settings in `SystemSettings`, prompts in `Prompts`, with
+only, off with `SIA_SYSTEM_TOOLS=false`; settings in `SystemSettings`, prompts in `Prompts`, with
 `system_rules` added to the system prompt). They launch and press play; **none runs a command the model
 wrote**. Terminal is just `open_app("Terminal")`. Programs run through `CommandRunner` (no shell, timeout),
 so tests use a fake and never open anything.
@@ -645,7 +675,7 @@ so tests use a fake and never open anything.
   checkpoint's last AI message is rewritten too (`update_state` with the same id), so a restart or reopening cannot
   bring a made-up link back. The model was inventing real shops' domains with invented product paths.
 
-## TzaraBench (`bench/`, `python -m bench`)
+## SiaBench (`bench/`, `python -m bench`)
 
 How good is the agent at real work? 76 tasks in 8 areas (email, teams, linkedin, notion, context, memory, web, recovery) and 7 categories (context, tools, multistep, research,
 memory, writing, recovery) run against a fresh server with a fake Notion MCP app (`bench/fake_notion.py`, real tool names) and checks on facts, tools used, languages, length and the pages
@@ -665,7 +695,7 @@ reply read everything again (seconds). Measured causes of slowness, all removed:
   on the next. `ResearchRouter` keeps the tools; only if the model asks for a second search is that one call redone
   without them.
 - **Evidence left in the conversation**: every later message read ~2000 tokens of old search results again.
-  `Tzara._drop_spent_evidence` replaces a research result by `Prompts.research_spent` once the answer is written.
+  `Sia._drop_spent_evidence` replaces a research result by `Prompts.research_spent` once the answer is written.
 - **Evidence size**: first token after research is search (2-4 s) + reading the evidence (~170-250 tokens/s). Keep
   `ResearchSettings.total_chars`, `page_chars` and `code_chars` small.
 - **The memory block** must be the same from message to message (most recent facts in id order), or the cache breaks.
@@ -722,27 +752,27 @@ together (`PageReader.fetch`) and keep the passages that match the question (`Pa
 
 A reply can be silent for 30 s while it researches, which looks like a hang. `Activity` (`agent/activity.py`) is a
 LangChain callback that turns `on_tool_start` into a sentence (`Prompts.tool_activity`, fields from the tool's
-arguments) and `Researcher` reports its own steps through it. `Tzara.handle(text, on_status=...)` forwards them,
+arguments) and `Researcher` reports its own steps through it. `Sia.handle(text, on_status=...)` forwards them,
 `ChatTurn` sends `StatusEvent`s, the server streams `event: status`, and the app shows the text with the spinner
 (`ChatModel.activity`, cleared by the first token). The listener is set per reply and cleared when it ends.
 
 ## Web search
 
-`tools/web.py`: `read_webpage` and the `research` tool (`WebTools.create`, off with `TZARA_WEB_SEARCH=false`; settings in
+`tools/web.py`: `read_webpage` and the `research` tool (`WebTools.create`, off with `SIA_WEB_SEARCH=false`; settings in
 `WebSettings`, prompts in `Prompts`).
 - **Page text is untrusted.** It is prefixed with `Prompts.untrusted_page_notice`, the system prompt gets
   `web_rules`, and the tools can only read: keep it that way until actions need confirmation.
 - **`UrlGuard`** allows only http(s) hosts that resolve to public addresses, re-checked at every redirect
-  (the client never follows redirects itself), so the agent cannot reach Tzara's own server or the LAN.
+  (the client never follows redirects itself), so the agent cannot reach Sia's own server or the LAN.
 - Pages are cut to `max_page_chars` (the context window is small).
 
 ## Signing and updates
 
 - **Stable signature.** macOS ties Input Monitoring to the code signature, and an ad-hoc one changes
   with every build. `app/scripts/create_signing_identity.sh` makes a self-signed certificate once
-  (login keychain, plus base64 for the GitHub secrets `TZARA_SIGNING_P12` and
-  `TZARA_SIGNING_PASSWORD`); `build_app.sh` signs with "Tzara Signing" when present. `release.yml`
-  imports it with `import_signing_identity.sh` and sets `TZARA_REQUIRE_SIGNING=1`, so an unsigned
+  (login keychain, plus base64 for the GitHub secrets `SIA_SIGNING_P12` and
+  `SIA_SIGNING_PASSWORD`); `build_app.sh` signs with "Sia Signing" when present. `release.yml`
+  imports it with `import_signing_identity.sh` and sets `SIA_REQUIRE_SIGNING=1`, so an unsigned
   release fails. Verified: two builds, and a build from the imported-from-secret keychain, have the
   same designated requirement (`certificate leaf = H"..."`). Never create a second certificate.
 - **The app's version** comes from `pyproject.toml`, stamped into Info.plist by `build_app.sh`.
@@ -754,17 +784,17 @@ arguments) and `Researcher` reports its own steps through it. `Tzara.handle(text
 - **Update button** (`SettingsModel.update`, `UpdateChecker`/`UpdateInstaller` in `Updates.swift`): asks
   the GitHub API for the latest release; if newer, runs that tag's `install.sh` detached (`nohup`),
   which updates the package, the server and the app, then reopens the app. The variable must be set on
-  `sh` (`curl … | TZARA_REF=v… sh`), not on `curl`; a test runs the real script to guard that.
+  `sh` (`curl … | SIA_REF=v… sh`), not on `curl`; a test runs the real script to guard that.
 
 ## Logging
 
 Logs go to a rotating file, never the terminal (the console is the chat). The default
-location is `~/Library/Logs/tzara/tzara.log` on macOS, `$XDG_STATE_HOME/tzara/tzara.log`
-(`~/.local/state/tzara/`) on Linux, and `%LOCALAPPDATA%\tzara\Logs` on Windows. When an
+location is `~/Library/Logs/sia/sia.log` on macOS, `$XDG_STATE_HOME/sia/sia.log`
+(`~/.local/state/sia/`) on Linux, and `%LOCALAPPDATA%\sia\Logs` on Windows. When an
 error appears in the chat it says where the log is, and the traceback is in the file.
 
 At the default `INFO` level the log records startup, model loads, switches, interrupts, and
-per-turn timing (first token, total, reply size). **It does not record what you or Tzara
+per-turn timing (first token, total, reply size). **It does not record what you or Sia
 said.** Message text is only logged at `DEBUG`. Library warnings go to the file as well,
 and third-party loggers are held at `WARNING`.
 
@@ -774,7 +804,7 @@ Tools are `BaseTool` subclasses. Put the logic in a plain class so it can be tes
 and keep the tool a thin wrapper that returns errors as text for the model to read:
 
 ```python
-# src/tzara/tools/weather.py
+# src/sia/tools/weather.py
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
@@ -797,42 +827,42 @@ class Weather(BaseTool):
         return f"Sunny in {city}"
 ```
 
-Then register it in `Tzara.__init__` (`src/tzara/agent/agent.py`) and add tests:
+Then register it in `Sia.__init__` (`src/sia/agent/agent.py`) and add tests:
 ```python
 self._tools = [*web_tools, Weather()]
 ```
 
 ## Configuration
 
-Defaults live in `TzaraConfig` ([config.py](src/tzara/config.py)). Override them from the
+Defaults live in `SiaConfig` ([config.py](src/sia/config.py)). Override them from the
 environment:
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `TZARA_MODEL` | `ollama:qwen3:8b` | Model, as `provider:model-name` |
-| `TZARA_OLLAMA_NUM_CTX` | `16384` | Context window. Ollama's default of 4096 truncates the prompt |
-| `TZARA_OLLAMA_KEEP_ALIVE` | `30m` | How long Ollama keeps the model loaded while idle |
-| `TZARA_OLLAMA_REASONING` | `false` | Let thinking models (Qwen3) think before answering; slower |
-| `TZARA_OLLAMA_RESERVED_TOKENS` | `4096` | Part of the window kept for the system prompt, tool schemas and the reply; the rest is the history budget |
-| `TZARA_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. `DEBUG` also logs message text |
-| `TZARA_LOG_FILE` | platform default | Log file path |
-| `TZARA_SERVER_PORT` | `8927` | Port of the background server (always on `127.0.0.1`) |
-| `TZARA_DATA_DIR` | platform default | Directory for the server's token and address file |
+| `SIA_MODEL` | `ollama:qwen3:8b` | Model, as `provider:model-name` |
+| `SIA_OLLAMA_NUM_CTX` | `16384` | Context window. Ollama's default of 4096 truncates the prompt |
+| `SIA_OLLAMA_KEEP_ALIVE` | `30m` | How long Ollama keeps the model loaded while idle |
+| `SIA_OLLAMA_REASONING` | `false` | Let thinking models (Qwen3) think before answering; slower |
+| `SIA_OLLAMA_RESERVED_TOKENS` | `4096` | Part of the window kept for the system prompt, tool schemas and the reply; the rest is the history budget |
+| `SIA_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. `DEBUG` also logs message text |
+| `SIA_LOG_FILE` | platform default | Log file path |
+| `SIA_SERVER_PORT` | `8927` | Port of the background server (always on `127.0.0.1`) |
+| `SIA_DATA_DIR` | platform default | Directory for the server's token and address file |
 
-In Python, pass a config: `Tzara(config=TzaraConfig(model="ollama:mistral"))`. To continue
-an existing conversation with another agent, pass its memory: `Tzara(memory=agent.memory)`.
+In Python, pass a config: `Sia(config=SiaConfig(model="ollama:mistral"))`. To continue
+an existing conversation with another agent, pass its memory: `Sia(memory=agent.memory)`.
 
-- **System prompt and tool descriptions**: `Prompts` in [prompts.py](src/tzara/prompts.py).
+- **System prompt and tool descriptions**: `Prompts` in [prompts.py](src/sia/prompts.py).
   Every text is kept short because a local model reads the prompt slowly.
-- **Interrupts**: human-approval middleware is not built; add it in `Tzara._middleware()` with the approval flow.
+- **Interrupts**: human-approval middleware is not built; add it in `Sia._middleware()` with the approval flow.
 
-## Running Tzara
+## Running Sia
 
 ### CLI Commands
 
 Start the CLI:
 ```bash
-tzara
+sia
 ```
 
 Startup shows a `loading model...` spinner while Ollama loads the model and evaluates the
@@ -848,9 +878,9 @@ cancels that reply; at the prompt it exits.
 | `/current-model` | Display currently active model |
 | `/set-model <model>` | Switch model. The new model is loaded first; if that fails the current one is kept. The conversation carries over |
 | `/new` | Forget the conversation so far and start a new one |
-| `/memory` | Show what Tzara remembers about you |
+| `/memory` | Show what Sia remembers about you |
 | `/erase-memory yes` | Forget every fact and every stored conversation |
-| `/exit` | Exit Tzara |
+| `/exit` | Exit Sia |
 
 ### Model Configuration
 
@@ -874,13 +904,13 @@ google_genai:gemini-3.5-flash  # Gemini Flash
 ### Python Usage
 
 ```python
-from tzara.agent import Tzara
+from sia.agent import Sia
 
 # With default model (ollama:qwen3:8b)
-agent = Tzara()
+agent = Sia()
 
 # With specific model
-agent = Tzara(model="anthropic:claude-opus-4-8")
+agent = Sia(model="anthropic:claude-opus-4-8")
 
 # Handle user input; the agent remembers earlier messages
 response = agent.handle("what is 5 + 3?")

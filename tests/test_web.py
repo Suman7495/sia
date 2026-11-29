@@ -6,9 +6,9 @@ from typing import ClassVar, cast
 import httpx
 import pytest
 
-from tzara.config import ConfigError, TzaraConfig, WebSettings
-from tzara.prompts import Prompts
-from tzara.tools.web import (
+from sia.config import ConfigError, SiaConfig, WebSettings
+from sia.prompts import Prompts
+from sia.tools.web import (
     DuckDuckGoBackend,
     PageExtractor,
     PageReader,
@@ -244,7 +244,7 @@ class TestWebSettings:
             WebSettings(max_results=0)
 
     def test_environment_variable_turns_it_off(self):
-        assert TzaraConfig.from_env({"TZARA_WEB_SEARCH": "false"}).web.enabled is False
+        assert SiaConfig.from_env({"SIA_WEB_SEARCH": "false"}).web.enabled is False
 
 
 class TestSearch:
@@ -277,11 +277,11 @@ class TestSearch:
 
 class TestWebTools:
     def test_off_gives_no_tools(self):
-        config = replace(TzaraConfig(), web=WebSettings(enabled=False))
+        config = replace(SiaConfig(), web=WebSettings(enabled=False))
         assert WebTools.create(config) == []
 
     def test_research_and_read_webpage(self):
-        tools = WebTools.create(TzaraConfig(), backend=DuckDuckGoBackend(WebSettings(), no_hits))
+        tools = WebTools.create(SiaConfig(), backend=DuckDuckGoBackend(WebSettings(), no_hits))
         assert {tool.name for tool in tools} == {"research", "read_webpage"}
 
     def test_read_webpage_returns_errors_as_text(self):

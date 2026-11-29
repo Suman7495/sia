@@ -217,7 +217,7 @@ app/.build/
 app/build/
 .swiftpm/
 
-# Secrets and personal data: never committed. Tzara keeps these in the user's data folder, outside the
+# Secrets and personal data: never committed. Sia keeps these in the user's data folder, outside the
 # repository, but a copy made for testing or debugging must still never be added by accident.
 .env.*
 !.env.example
@@ -242,5 +242,5 @@ memory.db-*
 *.db-wal
 .claude/
 
-# TzaraBench results (local runs)
+# SiaBench results (local runs)
 bench/results/

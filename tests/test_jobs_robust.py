@@ -21,6 +21,11 @@ from jobs_helpers import (
     sheet_table,
     wait_until,
 )
+from sia.config import JobSettings
+from sia.jobs import Job, JobBlocked, JobContext, JobKinds, JobRecord, JobRunner
+from sia.jobs.emails import EmailFinder
+from sia.jobs.schema import Schema
+from sia.tools.web import SearchHit
 from test_jobs import (
     ALPHA_SITE,
     LIST_PAGE,
@@ -30,10 +35,6 @@ from test_jobs import (
     TestMeeting,
     leads_model,
 )
-from tzara.config import JobSettings
-from tzara.jobs import Job, JobBlocked, JobContext, JobKinds, JobRecord, JobRunner
-from tzara.jobs.schema import Schema
-from tzara.tools.web import SearchHit
 
 QUICK = JobSettings(model_seconds=1, model_tries=2, model_backoff_seconds=0.01)
 
@@ -86,7 +87,7 @@ class TestTheModel:
         stopped = threading.Event()
         threading.Timer(0.3, stopped.set).start()
         started = time.monotonic()
-        from tzara.jobs import JobCancelled
+        from sia.jobs import JobCancelled
 
         with pytest.raises(JobCancelled):
             context(rig, stopped).ask("s", "p")
@@ -152,7 +153,7 @@ class TestTheRunner:
                 while not release.is_set():
                     ctx.check()
                     time.sleep(0.01)
-                from tzara.jobs import JobResult
+                from sia.jobs import JobResult
 
                 return JobResult("done")
 
@@ -272,7 +273,7 @@ class TestLeadsUnderFailure:
         assert "skipped" in record.summary
 
     def test_a_company_that_cannot_be_checked_at_all_is_marked_skipped(self, tmp_path, monkeypatch):
-        from tzara.jobs.emails import EmailFinder
+        from sia.jobs.emails import EmailFinder
 
         def explode(self: Any, site: Any, name: str) -> Any:
             raise ValueError("odd name")
@@ -289,7 +290,9 @@ class TestLeadsUnderFailure:
         )
         rows = sheet_table(Path(self.rig(tmp_path, reader=reader).run("leads", "x").files[0]))
         anna = next(r for r in rows if r["Person"] == "Anna Berg")
-        assert anna["LinkedIn (from search result)"] and not anna["E-mail"]
+        # The site could not be read: no address seen there; at most a guess, and labelled as one.
+        assert anna["LinkedIn"] and "found on" not in anna["E-mail source"]
+        assert not anna["E-mail"] or "not verified" in anna["E-mail source"]
 
     def test_a_search_that_raises_is_skipped_not_fatal(self, tmp_path):
         backend = FakeBackend({**SEARCH_RESULTS, "CTO": RuntimeError("rate limited")})
@@ -305,7 +308,7 @@ class TestLeadsUnderFailure:
 
         class Stopping(FakeBackend):
             def hits(self, query: str) -> list[SearchHit]:
-                if "Head of Automation" in query:
+                if "Head of Automation" in query and "Alpha GmbH" in query:  # the contact search
                     rig.runner.stop(1)
                 return real.hits(query)  # type: ignore[union-attr]
 
@@ -462,13 +465,13 @@ class TestMarketUnderFailure:
 
 class TestEmails:
     def finder(self, tmp_path: Path, pages: dict[str, Any], backend: FakeBackend | None = None):
-        from tzara.jobs.emails import EmailFinder
+        from sia.jobs.emails import EmailFinder
 
         rig = Rig(tmp_path, ScriptedModel(), backend, FakeReader(pages))
         return EmailFinder(context(rig))
 
     def test_obfuscated_addresses_and_other_domains(self):
-        from tzara.jobs.emails import EmailFinder
+        from sia.jobs.emails import EmailFinder
 
         text = (
             "Write to anna.berg [at] alpha [dot] de or x.y(at)alpha.de, "
@@ -487,7 +490,7 @@ class TestEmails:
         assert not finder.is_generic("anna.berg@alpha.de")
 
     def test_other_pattern_f_last_and_german_umlauts(self, tmp_path):
-        from tzara.jobs.emails import SiteEmails
+        from sia.jobs.emails import SiteEmails
 
         finder = self.finder(tmp_path, {})
         site = SiteEmails("alpha.de", personal=[("t.meier@alpha.de", "https://alpha.de/")])
@@ -495,7 +498,7 @@ class TestEmails:
         assert finder.for_person(site, "Dr. Anna Berg")[0] == "a.berg@alpha.de"
 
     def test_two_equally_common_patterns_infer_nothing(self, tmp_path):
-        from tzara.jobs.emails import SiteEmails
+        from sia.jobs.emails import SiteEmails
 
         finder = self.finder(tmp_path, {})
         site = SiteEmails(
@@ -505,7 +508,7 @@ class TestEmails:
         assert finder.for_person(site, "Max Frei") == ("", "")
 
     def test_a_single_name_has_no_address(self, tmp_path):
-        from tzara.jobs.emails import SiteEmails
+        from sia.jobs.emails import SiteEmails
 
         finder = self.finder(tmp_path, {})
         site = SiteEmails("alpha.de", personal=[("t.meier@alpha.de", "u")])
@@ -545,7 +548,7 @@ class RawReader:
         self.fetched: list[str] = []
 
     def _fetch(self, url: str) -> tuple[bytes, str, str]:
-        from tzara.tools.web import WebError
+        from sia.tools.web import WebError
 
         self.fetched.append(url)
         if url not in self.pages:
@@ -555,7 +558,7 @@ class RawReader:
 
 class TestEmailsFromHtml:
     def finder(self, tmp_path: Path, pages: dict[str, str]):
-        from tzara.jobs.emails import EmailFinder
+        from sia.jobs.emails import EmailFinder
 
         rig = Rig(tmp_path, ScriptedModel())
         rig.services.reader = RawReader(pages)  # type: ignore[assignment]
@@ -701,7 +704,7 @@ class TestNotionDataRoom:
         assert record.status == "failed" and record.error == PROMPTS.need_folder_or_notes
 
     def test_search_results_are_read_in_several_shapes(self):
-        from tzara.jobs.notion import Notion
+        from sia.jobs.notion import Notion
 
         assert [
             p.title
@@ -740,4 +743,25 @@ class TestNotionDataRoom:
 
 
 def test_every_kind_is_registered_and_checked_early():
-    assert set(JobKinds.factories()) == {"leads", "market", "dataroom", "followups", "meeting"}
+    assert set(JobKinds.factories()) == {
+        "leads",
+        "connect",
+        "market",
+        "dataroom",
+        "followups",
+        "meeting",
+    }
+
+
+class TestHiddenAddresses:
+    @staticmethod
+    def hide(text: str) -> str:
+        """What TYPO3 does: move each character two places forward in its group."""
+        return EmailFinder.typo3_decoded(text, offset=2)
+
+    def test_a_typo3_protected_address_is_read(self):
+        hidden = self.hide("mailto:anna.berg@alpha.de")
+        markup = f"<a href=\"javascript:linkTo_UnCryptMailto('{hidden}');\">write</a>"
+        assert EmailFinder.addresses(EmailFinder.uncloaked(markup), "alpha.de") == [
+            "anna.berg@alpha.de"
+        ]

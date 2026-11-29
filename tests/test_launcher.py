@@ -6,20 +6,20 @@ from typing import Any
 
 import pytest
 
-from tzara.agent.memory import ConversationMemory
-from tzara.cli import launcher as launcher_module
-from tzara.cli.launcher import (
+from sia.agent.memory import ConversationMemory
+from sia.cli import launcher as launcher_module
+from sia.cli.launcher import (
     EXIT_BAD_CONFIG,
     EXIT_FAILED,
     EXIT_NOT_RUNNING,
     EXIT_OK,
     Launcher,
 )
-from tzara.config import MemorySettings, ServerSettings, TzaraConfig
-from tzara.logs import LogConfigurator
-from tzara.memory import PersonalMemory
-from tzara.server.daemon import DaemonError, DaemonStatus
-from tzara.server.files import ServerInfo
+from sia.config import MemorySettings, ServerSettings, SiaConfig
+from sia.logs import LogConfigurator
+from sia.memory import PersonalMemory
+from sia.server.daemon import DaemonError, DaemonStatus
+from sia.server.files import ServerInfo
 
 RUNNING = DaemonStatus(
     running=True,
@@ -80,7 +80,7 @@ class TestArguments:
         with pytest.raises(SystemExit) as exit_info:
             Launcher.main(["frobnicate"])
         assert exit_info.value.code == 2
-        assert "usage: tzara" in capsys.readouterr().err
+        assert "usage: sia" in capsys.readouterr().err
 
     def test_the_old_plain_flag_is_gone(self):
         with pytest.raises(SystemExit):
@@ -89,9 +89,9 @@ class TestArguments:
 
 class TestMain:
     def test_invalid_environment_returns_status_2(self, monkeypatch, capsys):
-        monkeypatch.setenv("TZARA_OLLAMA_NUM_CTX", "lots")
+        monkeypatch.setenv("SIA_OLLAMA_NUM_CTX", "lots")
         assert Launcher.main(["status"]) == EXIT_BAD_CONFIG
-        assert "TZARA_OLLAMA_NUM_CTX" in capsys.readouterr().err
+        assert "SIA_OLLAMA_NUM_CTX" in capsys.readouterr().err
 
     def test_with_no_command_it_opens_the_chat(self, monkeypatch):
         opened = []
@@ -101,7 +101,7 @@ class TestMain:
             return 0
 
         monkeypatch.setattr(Launcher, "chat", chat)
-        monkeypatch.setenv("TZARA_MODEL", "ollama:mistral")
+        monkeypatch.setenv("SIA_MODEL", "ollama:mistral")
         assert Launcher.main([]) == EXIT_OK
         assert opened == ["ollama:mistral"]
 
@@ -115,7 +115,7 @@ class TestMain:
 
         def install(self):
             seen["settings"] = self._settings
-            return tmp_path / "tzara.log"
+            return tmp_path / "sia.log"
 
         monkeypatch.setattr(LogConfigurator, "install", install)
 
@@ -124,17 +124,17 @@ class TestMain:
             return 0
 
         monkeypatch.setattr(Launcher, "start", start)
-        monkeypatch.setenv("TZARA_LOG_LEVEL", "DEBUG")
+        monkeypatch.setenv("SIA_LOG_LEVEL", "DEBUG")
 
         Launcher.main(["start"])
         assert seen["settings"].level == "DEBUG"
-        assert seen["path"] == tmp_path / "tzara.log"
+        assert seen["path"] == tmp_path / "sia.log"
 
     def test_the_command_is_logged(self, monkeypatch, caplog):
         monkeypatch.setattr(Launcher, "status", lambda self: 0)
-        with caplog.at_level(logging.INFO, logger="tzara"):
+        with caplog.at_level(logging.INFO, logger="sia"):
             Launcher.main(["status"])
-        assert "tzara status: model=" in caplog.text
+        assert "sia status: model=" in caplog.text
 
 
 class TestChatAndServe:
@@ -148,12 +148,12 @@ class TestChatAndServe:
             def run(self):
                 calls.append(("run",))
 
-        monkeypatch.setattr("tzara.cli.run.TzaraCLI", FakeCLI)
-        config = replace(TzaraConfig(), server=ServerSettings(data_dir=tmp_path))
-        launcher = Launcher(config, log_path=Path("/var/log/tzara.log"))
+        monkeypatch.setattr("sia.cli.run.SiaCLI", FakeCLI)
+        config = replace(SiaConfig(), server=ServerSettings(data_dir=tmp_path))
+        launcher = Launcher(config, log_path=Path("/var/log/sia.log"))
         assert launcher.chat() == EXIT_OK
         (_, model, log_path, memory, personal), run = calls
-        assert (model, log_path, run) == (config.model, Path("/var/log/tzara.log"), ("run",))
+        assert (model, log_path, run) == (config.model, Path("/var/log/sia.log"), ("run",))
         assert isinstance(personal, PersonalMemory) and (tmp_path / "memory.db").exists()
         assert isinstance(memory, ConversationMemory)
 
@@ -167,9 +167,9 @@ class TestChatAndServe:
             def run(self):
                 pass
 
-        monkeypatch.setattr("tzara.cli.run.TzaraCLI", FakeCLI)
+        monkeypatch.setattr("sia.cli.run.SiaCLI", FakeCLI)
         config = replace(
-            TzaraConfig(),
+            SiaConfig(),
             server=ServerSettings(data_dir=tmp_path),
             memory=MemorySettings(enabled=False),
         )
@@ -179,17 +179,17 @@ class TestChatAndServe:
     def test_serve_runs_the_server_in_this_process(self, monkeypatch):
         served = []
         monkeypatch.setattr(
-            "tzara.server.app.TzaraServer.serve",
+            "sia.server.app.SiaServer.serve",
             classmethod(lambda cls, config: served.append(config)),
         )
-        config = TzaraConfig()
+        config = SiaConfig()
         assert Launcher(config).serve() == EXIT_OK
         assert served == [config]
 
 
 class TestDaemonCommands:
     def run(self, command, capsys, log_path=None):
-        status = getattr(Launcher(TzaraConfig(), log_path=log_path), command)()
+        status = getattr(Launcher(SiaConfig(), log_path=log_path), command)()
         captured = capsys.readouterr()
         return status, captured.out, captured.err
 
@@ -204,18 +204,18 @@ class TestDaemonCommands:
         status, out, err = self.run("start", capsys)
         assert status == EXIT_FAILED
         assert out == ""
-        assert "tzara: the server exited straight away (code 1)" in err
+        assert "sia: the server exited straight away (code 1)" in err
 
     def test_stop_says_what_it_did(self, manager, capsys):
-        assert self.run("stop", capsys)[1].strip() == "Stopped the Tzara server."
+        assert self.run("stop", capsys)[1].strip() == "Stopped the Sia server."
         manager.stop_result = False
-        assert self.run("stop", capsys)[1].strip() == "The Tzara server is not running."
+        assert self.run("stop", capsys)[1].strip() == "The Sia server is not running."
 
     def test_stop_failure_is_reported_on_stderr(self, manager, capsys):
-        manager.error = DaemonError("process 5 does not answer as a Tzara server")
+        manager.error = DaemonError("process 5 does not answer as a Sia server")
         status, _, err = self.run("stop", capsys)
         assert status == EXIT_FAILED
-        assert "does not answer as a Tzara server" in err
+        assert "does not answer as a Sia server" in err
 
     def test_status_of_a_running_server_exits_zero(self, manager, capsys):
         manager.status_result = RUNNING
@@ -236,16 +236,16 @@ class TestDaemonCommands:
             model="ollama:qwen3:8b",
             error="ollama is not running",
         )
-        _, out, _ = self.run("status", capsys, log_path=Path("/var/log/tzara.log"))
+        _, out, _ = self.run("status", capsys, log_path=Path("/var/log/sia.log"))
         assert "Error: ollama is not running" in out
-        assert "Details are in the log: /var/log/tzara.log" in out
+        assert "Details are in the log: /var/log/sia.log" in out
 
     def test_a_running_server_without_readable_details_still_reports_its_address(
         self, manager, capsys
     ):
         manager.status_result = DaemonStatus(running=True, info=ServerInfo("127.0.0.1", 8927, 1))
         _, out, _ = self.run("status", capsys)
-        assert out.strip() == "The Tzara server is running on http://127.0.0.1:8927 (pid 1)."
+        assert out.strip() == "The Sia server is running on http://127.0.0.1:8927 (pid 1)."
 
 
 class FakeInstaller:
@@ -268,7 +268,7 @@ class FakeInstaller:
 def installer_fixture(monkeypatch):
     fake = FakeInstaller()
     monkeypatch.setattr(
-        "tzara.installer.setup.Installer.create",
+        "sia.installer.setup.Installer.create",
         classmethod(lambda cls, config, reporter=None: fake),
     )
     return fake
@@ -300,7 +300,7 @@ class TestSetupCommand:
                 return 1
 
         monkeypatch.setattr(
-            "tzara.installer.setup.Installer.create",
+            "sia.installer.setup.Installer.create",
             classmethod(lambda cls, config, reporter=None: Failing()),
         )
         assert Launcher.main(["setup"]) == 1
@@ -324,8 +324,8 @@ class TestSetupCommand:
         assert "setup" in output and "uninstall" in output
 
 
-def test_python_dash_m_tzara_runs_the_launcher(monkeypatch):
+def test_python_dash_m_sia_runs_the_launcher(monkeypatch):
     monkeypatch.setattr(Launcher, "main", classmethod(lambda cls, argv=None: 7))
     with pytest.raises(SystemExit) as exit_info:
-        runpy.run_module("tzara", run_name="__main__")
+        runpy.run_module("sia", run_name="__main__")
     assert exit_info.value.code == 7

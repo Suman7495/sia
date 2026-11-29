@@ -7,15 +7,15 @@ from dataclasses import replace
 
 import pytest
 
-from tzara.config import ConfigError, MemorySettings
-from tzara.memory import (
+from sia.config import ConfigError, MemorySettings
+from sia.memory import (
     ConversationLog,
     FactStore,
     MemoryDatabase,
     MemoryRefused,
     PersonalMemory,
 )
-from tzara.memory.text import SearchText
+from sia.memory.text import SearchText
 
 SETTINGS = MemorySettings()
 
@@ -344,7 +344,7 @@ class TestMemorySettings:
             MemorySettings(**{field: 0})  # type: ignore[arg-type]
 
     def test_env_can_turn_it_off(self):
-        from tzara.config import TzaraConfig
+        from sia.config import SiaConfig
 
-        assert TzaraConfig.from_env({"TZARA_MEMORY": "false"}).memory.enabled is False
-        assert TzaraConfig.from_env({}).memory.enabled is True
+        assert SiaConfig.from_env({"SIA_MEMORY": "false"}).memory.enabled is False
+        assert SiaConfig.from_env({}).memory.enabled is True

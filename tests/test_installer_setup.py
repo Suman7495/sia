@@ -2,13 +2,13 @@ import io
 from pathlib import Path
 
 from helpers import FakeClock
-from tzara.config import InstallerSettings, TzaraConfig
-from tzara.installer.errors import AppNotPublished, SetupError
-from tzara.installer.reporter import Reporter
-from tzara.installer.setup import Installer, SetupOptions
-from tzara.server.daemon import DaemonError, DaemonStatus
+from sia.config import InstallerSettings, SiaConfig
+from sia.installer.errors import AppNotPublished, SetupError
+from sia.installer.reporter import Reporter
+from sia.installer.setup import Installer, SetupOptions
+from sia.server.daemon import DaemonError, DaemonStatus
 
-APP = Path("/Users/x/Applications/Tzara.app")
+APP = Path("/Users/x/Applications/Sia.app")
 
 
 class FakeOllama:
@@ -130,7 +130,7 @@ class Setup:
         self.service = FakeService(self.log, **parts.pop("service", {}))
         self.apps = FakeApps(self.log, **parts.pop("apps", {}))
         self.daemon = FakeDaemon(self.log, daemon_answers, **parts.pop("daemon", {}))
-        config = TzaraConfig(model=model, installer=InstallerSettings(wait_seconds=5))
+        config = SiaConfig(model=model, installer=InstallerSettings(wait_seconds=5))
         self.installer = Installer(
             config,
             Reporter(self.out, interactive=False),
@@ -174,7 +174,7 @@ class TestFullSetup:
         assert (
             "Right Option" in setup.text
             and "Input Monitoring" in setup.text
-            and "tzara" in setup.text
+            and "sia" in setup.text
         )
 
     def test_the_hotkey_hint_is_left_out_when_the_app_was_not_installed(self):
@@ -243,10 +243,10 @@ class TestTheServer:
     def test_a_server_that_cannot_be_stopped_fails_setup_with_the_reason(self):
         setup = Setup(
             daemon_answers=(True,),
-            daemon={"stop_error": DaemonError("pid 5 does not answer as a Tzara server")},
+            daemon={"stop_error": DaemonError("pid 5 does not answer as a Sia server")},
         )
         assert setup.installer.setup(SetupOptions(app=False)) == 1
-        assert "does not answer as a Tzara server" in setup.text
+        assert "does not answer as a Sia server" in setup.text
         assert "server_job.install" not in setup.log
 
     def test_launchd_refusing_the_job_fails_setup(self):
@@ -309,7 +309,7 @@ class TestOtherSystems:
     def test_without_login_jobs_it_says_how_to_start_the_server(self):
         setup = Setup(platform="linux")
         assert setup.installer.setup(SetupOptions()) == 0
-        assert "tzara start" in setup.text
+        assert "sia start" in setup.text
         assert "server_job.install" not in setup.log
 
     def test_the_app_is_skipped_rather_than_failed(self):
@@ -348,9 +348,9 @@ class TestUninstall:
         assert "nothing to remove" in setup.text
 
     def test_a_server_that_cannot_be_stopped_is_a_warning_not_a_failure(self):
-        setup = Setup(daemon={"stop_error": DaemonError("not a tzara server")})
+        setup = Setup(daemon={"stop_error": DaemonError("not a sia server")})
         assert setup.installer.uninstall() == 0
-        assert "not a tzara server" in setup.text
+        assert "not a sia server" in setup.text
 
     def test_on_other_systems_only_the_server_is_stopped(self):
         setup = Setup(platform="linux")
@@ -359,5 +359,5 @@ class TestUninstall:
 
 
 def test_create_wires_up_the_real_parts_without_touching_the_network_or_the_system():
-    installer = Installer.create(TzaraConfig(), Reporter(io.StringIO()))
+    installer = Installer.create(SiaConfig(), Reporter(io.StringIO()))
     assert isinstance(installer, Installer)

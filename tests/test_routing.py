@@ -4,9 +4,9 @@ from typing import Any, cast
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from tzara.agent.routing import QuestionRules, ResearchRouter
-from tzara.agent.screen import ScreenBlock, ScreenContext
-from tzara.config import ResearchSettings, ScreenSettings
+from sia.agent.routing import QuestionRules, ResearchRouter
+from sia.agent.screen import ScreenBlock, ScreenContext
+from sia.config import ResearchSettings, ScreenSettings
 
 RULES = QuestionRules(ResearchSettings())
 

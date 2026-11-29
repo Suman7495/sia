@@ -3,16 +3,16 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tzara"
+name = "sia"
 version = "0.1.6"
-description = "Tzara is your personal AI assistant"
+description = "Sia is your personal AI assistant"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
   { name = "Suman Pal" }
 ]
 
-# Ranges cap the packages whose experimental or pre-1.0 APIs Tzara uses (LangChain's agent
+# Ranges cap the packages whose experimental or pre-1.0 APIs Sia uses (LangChain's agent
 # middleware, LangGraph's v3 streaming) at the next minor release.
 # requirements.lock pins the exact versions that were tested.
 dependencies = [
@@ -44,7 +44,7 @@ dev = [
 ]
 
 [project.scripts]
-tzara = "tzara.cli.launcher:Launcher.main"
+sia = "sia.cli.launcher:Launcher.main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -90,7 +90,7 @@ convention = "google"
 "bench/fixtures.py" = ["D", "E501", "RUF012"]
 "bench/tasks.py" = ["D", "E501"]
 # The XML parts of a spreadsheet file are fixed strings, not code.
-"src/tzara/jobs/outputs.py" = ["E501"]
+"src/sia/jobs/outputs.py" = ["E501"]
 
 # --- Type checking -----------------------------------------------------------
 
@@ -107,6 +107,6 @@ check_untyped_defs = true
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = "tzara.*"
+module = "sia.*"
 disallow_untyped_defs = true
 disallow_incomplete_defs = true

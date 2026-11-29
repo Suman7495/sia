@@ -4,17 +4,17 @@ import time
 import pytest
 
 from helpers import StreamingFakeAgent, personal_memory
-from tzara.agent.events import (
+from sia.agent.events import (
     AssistantDelta,
     Progress,
     RunCompleted,
     ToolCompleted,
     ToolStarted,
 )
-from tzara.agent.memory import ConversationMemory, HistoryMessage
-from tzara.config import TzaraConfig
-from tzara.server.files import NameStore
-from tzara.server.service import (
+from sia.agent.memory import ConversationMemory, HistoryMessage
+from sia.config import SiaConfig
+from sia.server.files import NameStore
+from sia.server.service import (
     ChatService,
     ChatTurn,
     DoneEvent,
@@ -48,7 +48,7 @@ class Collector:
 
 def make_service(agent_class=None, **kwargs):
     agent_class = agent_class or StreamingFakeAgent.isolated()
-    return ChatService(TzaraConfig(), agent_factory=agent_class, **kwargs), agent_class
+    return ChatService(SiaConfig(), agent_factory=agent_class, **kwargs), agent_class
 
 
 def wait_until(condition, timeout=5):
@@ -64,7 +64,7 @@ class TestStart:
     def test_starts_out_new(self):
         service, _ = make_service()
         assert service.state is ServiceState.NEW
-        assert service.model == TzaraConfig().model
+        assert service.model == SiaConfig().model
 
     def test_loading_makes_the_service_ready(self):
         service, agents = make_service()
@@ -72,7 +72,7 @@ class TestStart:
         assert service.state is ServiceState.READY
         assert service.error is None
         assert agents.created[0].events == ["warm_up"]
-        assert agents.created[0].model == TzaraConfig().model
+        assert agents.created[0].model == SiaConfig().model
 
     def test_state_is_loading_while_the_model_loads(self):
         agents = StreamingFakeAgent.isolated()
@@ -247,7 +247,7 @@ class TestFailuresInsideTheService:
         service.start_turn("hi", sink)
         wait_until(lambda: service.busy)
 
-        with caplog.at_level("ERROR", logger="tzara"):
+        with caplog.at_level("ERROR", logger="sia"):
             service.interrupt()
             sink.wait()
             wait_until(lambda: not service.busy)
@@ -360,7 +360,7 @@ class TestSwitchModel:
         with pytest.raises(ConnectionError):
             service.switch_model("ollama:missing")
 
-        assert service.model == TzaraConfig().model
+        assert service.model == SiaConfig().model
         assert service.state is ServiceState.READY
 
     def test_a_successful_switch_recovers_from_a_failed_load(self):
@@ -448,9 +448,9 @@ class TestRename:
         assert agents.created[1].events == ["warm_up"]
         assert service.state is ServiceState.READY
 
-    def test_the_default_name_is_tzara(self):
+    def test_the_default_name_is_sia(self):
         service, _ = make_service()
-        assert service.name == "Tzara"
+        assert service.name == "Sia"
 
     def test_the_conversation_and_model_carry_over(self):
         memory = ConversationMemory()
@@ -478,8 +478,8 @@ class TestRename:
     def test_the_same_name_does_nothing(self):
         service, agents = make_service()
         service.start()
-        service.rename("Tzara")
-        service.rename(" Tzara ")
+        service.rename("Sia")
+        service.rename(" Sia ")
         assert len(agents.created) == 1
 
     @pytest.mark.parametrize("name", ["", "   ", "two\nlines", "x" * 41])
@@ -488,7 +488,7 @@ class TestRename:
         service.start()
         with pytest.raises(ValueError, match="1 to 40 characters"):
             service.rename(name)
-        assert service.name == "Tzara"
+        assert service.name == "Sia"
         assert len(agents.created) == 1
 
     def test_a_forty_character_name_is_fine(self):
@@ -504,7 +504,7 @@ class TestRename:
         with pytest.raises(ConnectionError):
             service.rename("Jarvis")
 
-        assert service.name == "Tzara"
+        assert service.name == "Sia"
         assert service.state is ServiceState.READY
 
     def test_refused_while_a_reply_is_being_written(self):
@@ -544,7 +544,7 @@ class TestRememberedName:
 
     def test_an_unchanged_name_is_not_saved(self, tmp_path):
         service, _, store = self.make(tmp_path)
-        service.rename("Tzara")
+        service.rename("Sia")
         assert store.load() is None
 
     def test_renaming_works_without_a_store(self):
@@ -636,10 +636,10 @@ class TestMemory:
 class TestWake:
     @staticmethod
     def service(after=0.0):
-        from tzara.config import ServerSettings, TzaraConfig
+        from sia.config import ServerSettings, SiaConfig
 
         agents = StreamingFakeAgent.isolated()
-        config = TzaraConfig(server=ServerSettings(wake_after_seconds=after))
+        config = SiaConfig(server=ServerSettings(wake_after_seconds=after))
         return ChatService(config, agent_factory=agents), agents  # type: ignore[arg-type]
 
     @staticmethod
@@ -697,7 +697,7 @@ class TestWake:
         wait_until(lambda: "could not wake the model" in caplog.text)
 
     def test_the_waiting_time_must_not_be_negative(self):
-        from tzara.config import ConfigError, ServerSettings
+        from sia.config import ConfigError, ServerSettings
 
         with pytest.raises(ConfigError, match="wake_after_seconds"):
             ServerSettings(wake_after_seconds=-1)

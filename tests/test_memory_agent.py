@@ -1,17 +1,17 @@
-"""Tests for what Tzara does with memory: the tools, the prompt, and picking up after a restart."""
+"""Tests for what Sia does with memory: the tools, the prompt, and picking up after a restart."""
 
 from dataclasses import replace
 
 import pytest
 
 from helpers import ToolCallingFakeModel, fake_creator
+from sia.agent.memory import ConversationMemory
+from sia.agent.personal import MemoryMiddleware
+from sia.config import MemorySettings, SiaConfig
+from sia.memory import PersonalMemory
+from sia.prompts import Prompts
+from sia.tools.memory import Forget, Memory, MemoryTools, Recall, Remember
 from test_agent import agent_with_fake_model
-from tzara.agent.memory import ConversationMemory
-from tzara.agent.personal import MemoryMiddleware
-from tzara.config import MemorySettings, TzaraConfig
-from tzara.memory import PersonalMemory
-from tzara.prompts import Prompts
-from tzara.tools.memory import Forget, Memory, MemoryTools, Recall, Remember
 
 PROMPTS = Prompts()
 
@@ -219,7 +219,7 @@ class TestMiddleware:
         assert lines == ["- first fact", "- second fact", "- third fact"]
 
     @staticmethod
-    def _request(text="hello", system="You are Tzara."):
+    def _request(text="hello", system="You are Sia."):
         from langchain_core.messages import HumanMessage, SystemMessage
 
         captured: dict[str, object] = {}
@@ -248,7 +248,7 @@ class TestMiddleware:
             return "response"
 
         self.middleware(memory).wrap_model_call(request, handler)
-        assert captured["system_message"].text.startswith("You are Tzara.")
+        assert captured["system_message"].text.startswith("You are Sia.")
         assert "The user's name is Sam." in captured["system_message"].text
         assert seen[0].system_message is captured["system_message"]  # type: ignore[attr-defined]
 
@@ -314,11 +314,11 @@ class TestMemoryInTheConversation:
 class TestAgentWithMemory:
     def build(self, memory, *replies):
         from helpers import RecordingFakeModel
-        from tzara.agent import Tzara
+        from sia.agent import Sia
 
         conversation = ConversationMemory(log=memory.log)
-        config = TzaraConfig()
-        agent = Tzara(config=config, memory=conversation, personal=memory)
+        config = SiaConfig()
+        agent = Sia(config=config, memory=conversation, personal=memory)
         model = RecordingFakeModel.replying(*replies)
         agent._factory.create = fake_creator(model)  # type: ignore[method-assign]
         agent._create_agent()

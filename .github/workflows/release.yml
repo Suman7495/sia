@@ -7,7 +7,7 @@ name: Release
 #   - A merge that changes nothing the product is made of (only docs, tests, CI) is not released.
 #   - The workflow writes the new version into pyproject.toml, builds and signs the app, commits
 #     that version to main and publishes the release, whose tag points at that commit.
-#     `tzara setup` downloads the app matching the Tzara version it runs, so they always agree.
+#     `sia setup` downloads the app matching the Sia version it runs, so they always agree.
 #   - Run it by hand (Actions tab) to release without a code change, or to retry a failed run.
 #   - Once: app/scripts/create_signing_identity.sh, then save the two GitHub secrets it names.
 #   - Needs to push to main: if main is protected, allow the GitHub Actions bot to bypass that.
@@ -88,13 +88,13 @@ jobs:
       - run: make app-test
       - name: Import the signing certificate
         env:
-          TZARA_SIGNING_P12: ${{ secrets.TZARA_SIGNING_P12 }}
-          TZARA_SIGNING_PASSWORD: ${{ secrets.TZARA_SIGNING_PASSWORD }}
+          SIA_SIGNING_P12: ${{ secrets.SIA_SIGNING_P12 }}
+          SIA_SIGNING_PASSWORD: ${{ secrets.SIA_SIGNING_PASSWORD }}
         run: app/scripts/import_signing_identity.sh
       # A release signed ad-hoc would make macOS ask for Input Monitoring again, so refuse it.
       - run: make app-release
         env:
-          TZARA_REQUIRE_SIGNING: "1"
+          SIA_REQUIRE_SIGNING: "1"
       # Only after everything above passed, so a failed build never leaves a bumped main behind.
       - name: Commit the version to main
         run: |
@@ -105,7 +105,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ needs.plan.outputs.version }}" app/build/Tzara.app.zip app/build/Tzara.app.zip.sha256 --target "$(git rev-parse HEAD)" --generate-notes
+        run: gh release create "v${{ needs.plan.outputs.version }}" app/build/Sia.app.zip app/build/Sia.app.zip.sha256 --target "$(git rev-parse HEAD)" --generate-notes
 
   sync:
     name: Bring develop up to date with main

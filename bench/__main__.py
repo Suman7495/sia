@@ -1,4 +1,4 @@
-"""``python -m bench``: run TzaraBench against a fresh Tzara server and print the scores."""
+"""``python -m bench``: run SiaBench against a fresh Sia server and print the scores."""
 
 from __future__ import annotations
 

@@ -6,9 +6,9 @@ from typing import Any, ClassVar, cast
 
 import pytest
 
-from tzara.config import McpSettings, TzaraConfig
-from tzara.mcp import McpConfigFile, McpHub, McpServerConfig, McpTools
-from tzara.prompts import Prompts
+from sia.config import McpSettings, SiaConfig
+from sia.mcp import McpConfigFile, McpHub, McpServerConfig, McpTools
+from sia.prompts import Prompts
 
 SERVER = str(Path(__file__).with_name("mcp_demo_server.py"))
 
@@ -25,7 +25,7 @@ def never_run_third_party_programs(monkeypatch):
             raise AssertionError(f"a test tried to start {command}")
         return real_which(command, *args, **kwargs)
 
-    monkeypatch.setattr("tzara.mcp.hub.shutil.which", which)
+    monkeypatch.setattr("sia.mcp.hub.shutil.which", which)
 
 
 PROMPTS = Prompts()
@@ -258,13 +258,13 @@ class TestTools:
 class TestInTheAgent:
     @pytest.fixture(name="agent_with_apps")
     def agent_with_apps(self, hub):
+        from sia.agent import Sia
         from test_agent import agent_with_fake_model  # noqa: F401  (imported to share the helpers)
-        from tzara.agent import Tzara
 
-        config = TzaraConfig()
+        config = SiaConfig()
         server = demo()
         connected = hub(server)
-        agent = Tzara(config=config, mcp=connected)
+        agent = Sia(config=config, mcp=connected)
         return agent
 
     def test_the_apps_tools_are_given_beside_the_agents_own(self, agent_with_apps):
@@ -273,13 +273,13 @@ class TestInTheAgent:
         assert "demo__delete_everything" not in names
 
     def test_the_prompt_gets_the_app_rules_only_when_apps_are_connected(self, agent_with_apps):
-        from tzara.agent import Tzara
+        from sia.agent import Sia
 
-        prompts = TzaraConfig().prompts
+        prompts = SiaConfig().prompts
         assert prompts.mcp_rules not in prompts.rendered_system()
         assert prompts.rendered_system(apps=True).endswith(prompts.mcp_rules)
         assert agent_with_apps._app_rules is True
-        assert Tzara(config=TzaraConfig())._app_rules is False
+        assert Sia(config=SiaConfig())._app_rules is False
 
     def test_the_activity_line_names_the_app_and_the_tool(self, agent_with_apps):
         line = agent_with_apps._activity.describe("demo__add", {})
@@ -298,9 +298,9 @@ class TestInTheAgent:
 
     def test_a_model_can_call_an_app_tool_and_use_the_result(self, hub):
         from helpers import ToolCallingFakeModel, fake_creator
-        from tzara.agent import Tzara
+        from sia.agent import Sia
 
-        agent = Tzara(config=TzaraConfig(), mcp=hub(demo()))
+        agent = Sia(config=SiaConfig(), mcp=hub(demo()))
         model = ToolCallingFakeModel(
             messages=iter([]),
             tool_name="demo__add",
@@ -317,11 +317,11 @@ class TestInTheAgent:
 class TestInTheServer:
     def test_the_service_reports_the_apps_and_closes_them(self, hub):
         from helpers import StreamingFakeAgent
-        from tzara.server.service import ChatService
+        from sia.server.service import ChatService
 
         connected = hub(demo(), McpServerConfig("broken", "/no/such/program"))
         service = ChatService(
-            TzaraConfig(), agent_factory=cast(Any, lambda **_: StreamingFakeAgent()), mcp=connected
+            SiaConfig(), agent_factory=cast(Any, lambda **_: StreamingFakeAgent()), mcp=connected
         )
         service.start()
         apps = {app["name"]: app for app in service.apps()}
@@ -331,27 +331,27 @@ class TestInTheServer:
         assert connected._thread is None
 
     def test_no_apps_is_an_empty_list(self):
-        from tzara.server.service import ChatService
+        from sia.server.service import ChatService
 
-        assert ChatService(TzaraConfig()).apps() == []
+        assert ChatService(SiaConfig()).apps() == []
 
     def test_the_apps_endpoint_needs_the_token_and_lists_them(self, hub):
         from fastapi.testclient import TestClient
 
         from helpers import StreamingFakeAgent
-        from tzara.config import ServerSettings
-        from tzara.server.app import TzaraServer
-        from tzara.server.service import ChatService
+        from sia.config import ServerSettings
+        from sia.server.app import SiaServer
+        from sia.server.service import ChatService
 
         connected = hub(demo())
         McpTools.create(
             connected, [demo()], McpSettings(), PROMPTS
         )  # what an agent does when built
         service = ChatService(
-            TzaraConfig(), agent_factory=cast(Any, lambda **_: StreamingFakeAgent()), mcp=connected
+            SiaConfig(), agent_factory=cast(Any, lambda **_: StreamingFakeAgent()), mcp=connected
         )
         service.start()
-        server = TzaraServer(service, "t0ken", ServerSettings(port=8927))
+        server = SiaServer(service, "t0ken", ServerSettings(port=8927))
         with TestClient(server.app, base_url="http://127.0.0.1:8927") as client:
             assert client.get("/v1/apps").status_code == 401
             body = client.get("/v1/apps", headers={"Authorization": "Bearer t0ken"}).json()
@@ -360,24 +360,24 @@ class TestInTheServer:
 
 class TestConfigurationAndCommands:
     def test_the_apps_can_be_turned_off_from_the_environment(self):
-        assert TzaraConfig.from_env({}).mcp.enabled is True
-        assert TzaraConfig.from_env({"TZARA_MCP": "false"}).mcp.enabled is False
+        assert SiaConfig.from_env({}).mcp.enabled is True
+        assert SiaConfig.from_env({"SIA_MCP": "false"}).mcp.enabled is False
 
     def test_limits_must_be_positive(self):
-        from tzara.config import ConfigError
+        from sia.config import ConfigError
 
         with pytest.raises(ConfigError):
             McpSettings(max_prompt_chars=0)
 
     def test_the_server_reads_the_apps_from_the_data_folder(self, tmp_path):
-        from tzara.server.app import TzaraServer
+        from sia.server.app import SiaServer
 
         (tmp_path / "mcp.json").write_text('{"servers": {"demo": {"command": "x"}}}')
-        hub = TzaraServer._connected_apps(TzaraConfig(), tmp_path)
+        hub = SiaServer._connected_apps(SiaConfig(), tmp_path)
         assert hub is not None and [s.name for s in hub.servers] == ["demo"]
-        assert TzaraServer._connected_apps(TzaraConfig(), tmp_path / "nowhere") is None
-        off = TzaraConfig.from_env({"TZARA_MCP": "false"})
-        assert TzaraServer._connected_apps(off, tmp_path) is None
+        assert SiaServer._connected_apps(SiaConfig(), tmp_path / "nowhere") is None
+        off = SiaConfig.from_env({"SIA_MCP": "false"})
+        assert SiaServer._connected_apps(off, tmp_path) is None
 
 
 class TestSavingTheList:
@@ -414,7 +414,7 @@ class TestSavingTheList:
 
 class TestPresets:
     def test_microsoft_365_is_offered_read_only_in_three_parts(self):
-        from tzara.mcp import McpPresets
+        from sia.mcp import McpPresets
 
         presets = {
             preset.id: preset
@@ -440,7 +440,7 @@ class TestPresets:
         assert "--org-mode" in presets["microsoft-365-teams"].server.args
 
     def test_the_drafts_preset_exposes_four_tools_and_none_to_the_chat(self):
-        from tzara.mcp import McpPresets
+        from sia.mcp import McpPresets
 
         preset = next(p for p in McpPresets.all() if p.id == "microsoft-365-outlook-drafts")
         assert preset.server.allow_actions is False  # the model is never offered its tools
@@ -450,7 +450,7 @@ class TestPresets:
         McpConfigFile.with_server([], preset.server)
 
     def test_token_apps_say_what_token_and_to_keep_it_read_only(self):
-        from tzara.mcp import McpPresets
+        from sia.mcp import McpPresets
 
         for preset_id, variable in (("hubspot", "PRIVATE_APP_ACCESS_TOKEN"),):
             preset = McpPresets.find(preset_id)
@@ -461,13 +461,13 @@ class TestPresets:
             assert variable not in preset.server.env  # the token is never in the code
 
     def test_every_preset_has_its_own_app_name(self):
-        from tzara.mcp import McpPresets
+        from sia.mcp import McpPresets
 
         names = [preset.server.name for preset in McpPresets.all()]
         assert len(set(names)) == len(names)
 
     def test_an_unknown_preset_is_none(self):
-        from tzara.mcp import McpPresets
+        from sia.mcp import McpPresets
 
         assert McpPresets.find("nothing") is None
 
@@ -509,7 +509,7 @@ def wait_for_apps(service):
 class TestChangingAppsWhileRunning:
     def make(self, tmp_path):
         from helpers import StreamingFakeAgent
-        from tzara.server.service import ChatService
+        from sia.server.service import ChatService
 
         file = tmp_path / "mcp.json"
         built = []
@@ -519,7 +519,7 @@ class TestChangingAppsWhileRunning:
             return StreamingFakeAgent()
 
         service = ChatService(
-            TzaraConfig(), agent_factory=cast(Any, factory), mcp=None, mcp_file=file
+            SiaConfig(), agent_factory=cast(Any, factory), mcp=None, mcp_file=file
         )
         service.start()
         return service, file, built
@@ -560,7 +560,7 @@ class TestChangingAppsWhileRunning:
         assert not file.exists()
 
     def test_nothing_changes_while_a_reply_is_being_written(self, tmp_path):
-        from tzara.server.service import ServiceBusy
+        from sia.server.service import ServiceBusy
 
         service, file, _ = self.make(tmp_path)
         service._turn = object()
@@ -569,9 +569,9 @@ class TestChangingAppsWhileRunning:
         assert not file.exists()
 
     def test_without_a_file_the_apps_cannot_be_changed_here(self):
-        from tzara.server.service import ChatService
+        from sia.server.service import ChatService
 
-        service = ChatService(TzaraConfig())
+        service = ChatService(SiaConfig())
         with pytest.raises(ValueError, match="cannot be changed"):
             service.add_app(demo())
         assert service.apps_overview()["editable"] is False
@@ -593,17 +593,17 @@ class TestTheAppsEndpoints:
         from fastapi.testclient import TestClient
 
         from helpers import StreamingFakeAgent
-        from tzara.config import ServerSettings
-        from tzara.server.app import TzaraServer
-        from tzara.server.service import ChatService
+        from sia.config import ServerSettings
+        from sia.server.app import SiaServer
+        from sia.server.service import ChatService
 
         service = ChatService(
-            TzaraConfig(),
+            SiaConfig(),
             agent_factory=cast(Any, lambda **_: StreamingFakeAgent()),
             mcp_file=tmp_path / "mcp.json",
         )
         service.start()
-        server = TzaraServer(service, "t0ken", ServerSettings(port=8927))
+        server = SiaServer(service, "t0ken", ServerSettings(port=8927))
         return TestClient(server.app, base_url="http://127.0.0.1:8927"), service
 
     def added_demo(self, client, service):
@@ -619,7 +619,7 @@ class TestTheAppsEndpoints:
             listed = client.get("/v1/apps/demo/tools", headers=self.AUTH).json()
             states = {t["name"]: t["enabled"] for t in listed["tools"]}
             assert states["add"] is True and states["delete_everything"] is False
-            assert listed["limit"] == TzaraConfig().mcp.max_prompt_chars
+            assert listed["limit"] == SiaConfig().mcp.max_prompt_chars
             chosen = {"tools": ["add", "delete_everything"]}
             assert (
                 client.put("/v1/apps/demo/tools", headers=self.AUTH, json=chosen).status_code == 202
@@ -676,7 +676,7 @@ class TestTheAppsEndpoints:
 
     def test_a_ready_made_app_is_added_by_its_id(self, tmp_path, monkeypatch):
         """The preset's real command is never run in a test: a stand-in with the same shape is."""
-        from tzara.mcp import McpPreset, McpPresets
+        from sia.mcp import McpPreset, McpPresets
 
         real = McpPresets.find("microsoft-365-outlook")
         assert real is not None
@@ -728,7 +728,7 @@ class TestSignIn:
     def run(self, tmp_path, script: str):
         import threading
 
-        from tzara.mcp.signin import SignIn
+        from sia.mcp.signin import SignIn
 
         done = threading.Event()
         sign_in = SignIn(seconds=10)
@@ -755,7 +755,7 @@ class TestSignIn:
         assert not state.done and "no way" in state.error and not done.is_set()
 
     def test_a_missing_program_is_reported(self, tmp_path):
-        from tzara.mcp.signin import SignIn
+        from sia.mcp.signin import SignIn
 
         state = SignIn().start(
             McpServerConfig("demo", "x"), "/no/such/program", "", (), lambda: None
@@ -767,7 +767,7 @@ class TestSignIn:
         assert "could not start" in state.error
 
     def test_only_apps_with_a_login_offer_sign_in(self):
-        from tzara.server.service import ChatService
+        from sia.server.service import ChatService
 
         assert ChatService._signin_args("microsoft-365") == ("--login",)
         assert ChatService._signin_args("notion") is None
@@ -777,7 +777,7 @@ class TestRemoteApps:
     """Apps with an address (Notion's own server) instead of a program."""
 
     def test_notion_is_its_own_remote_server_signed_in_through_the_browser(self):
-        from tzara.mcp import McpPresets
+        from sia.mcp import McpPresets
 
         preset = McpPresets.find("notion")
         assert preset is not None
@@ -803,7 +803,7 @@ class TestRemoteApps:
 
         from mcp.shared.auth import OAuthToken
 
-        from tzara.mcp.oauth import TokenFile
+        from sia.mcp.oauth import TokenFile
 
         file = TokenFile(tmp_path / "auth.json")
         storage = file.for_app("notion")
@@ -848,7 +848,7 @@ class TestRemoteApps:
         import asyncio
         import urllib.request
 
-        from tzara.mcp.oauth import CallbackServer
+        from sia.mcp.oauth import CallbackServer
 
         with socket_free_port() as port:
             pass
@@ -883,7 +883,7 @@ class TestWhichToolsTheModelGets:
         settings = McpSettings()
 
         def __init__(self, tools):
-            from tzara.mcp import ServerStatus
+            from sia.mcp import ServerStatus
 
             self._tools = tools
             self._statuses = [ServerStatus(name, connected=True) for name in tools]
@@ -943,7 +943,7 @@ class TestWhichToolsTheModelGets:
         assert all(r["chars"] > 0 and r["description"] for r in rows)
 
     def test_notion_starts_with_the_basics_only(self):
-        from tzara.mcp import McpPresets
+        from sia.mcp import McpPresets
 
         preset = McpPresets.find("notion")
         assert preset is not None
@@ -956,11 +956,11 @@ class TestWhichToolsTheModelGets:
         assert not preset.server.allow_actions  # nothing else may change things
 
     def test_the_app_rules_forbid_claiming_a_change_no_tool_confirmed(self):
-        rules = TzaraConfig().prompts.mcp_rules
+        rules = SiaConfig().prompts.mcp_rules
         assert "Never say you added" in rules and "cannot do that" in rules
 
     def test_a_hint_replaces_a_long_description(self):
-        from tzara.mcp import McpTools
+        from sia.mcp import McpTools
 
         hub = self.Hub({"notion": [self.tool("notion-update-page", read_only=False)]})
         server = McpServerConfig(name="notion", tools=("notion-update-page",))
@@ -1000,9 +1000,9 @@ class TestHonestReplies:
 
     def agent(self, hub, model):
         from helpers import fake_creator
-        from tzara.agent import Tzara
+        from sia.agent import Sia
 
-        agent = Tzara(config=TzaraConfig(), mcp=hub(demo()))
+        agent = Sia(config=SiaConfig(), mcp=hub(demo()))
         agent._factory.create = fake_creator(model)  # type: ignore[method-assign]
         agent._create_agent()
         return agent
@@ -1010,7 +1010,7 @@ class TestHonestReplies:
     def test_a_claimed_change_with_no_tool_run_gets_a_note_that_is_also_remembered(self, hub):
         from helpers import RecordingFakeModel
 
-        note = TzaraConfig().prompts.unconfirmed_change
+        note = SiaConfig().prompts.unconfirmed_change
         model = RecordingFakeModel.replying("I've added the paragraph to your page.")
         agent = self.agent(hub, model)
         reply = "".join(agent.handle("add a paragraph to my page"))
@@ -1037,9 +1037,9 @@ class TestHonestReplies:
 
     def test_without_apps_there_is_never_a_note(self):
         from helpers import RecordingFakeModel, fake_creator
-        from tzara.agent import Tzara
+        from sia.agent import Sia
 
-        agent = Tzara(config=TzaraConfig())
+        agent = Sia(config=SiaConfig())
         agent._factory.create = fake_creator(  # type: ignore[method-assign]
             RecordingFakeModel.replying("I've added that to my notes.")
         )
@@ -1054,16 +1054,16 @@ class TestTheUserIsToldWhatIsGoingOn:
         import time as _time
 
         from helpers import RecordingFakeModel, fake_creator
-        from tzara.agent import Tzara
-        from tzara.agent.events import AssistantDelta, Progress
+        from sia.agent import Sia
+        from sia.agent.events import AssistantDelta, Progress
 
         class Slow(RecordingFakeModel):
             def _stream(self, *args, **kwargs):
                 _time.sleep(0.5)
                 return super()._stream(*args, **kwargs)
 
-        config = TzaraConfig(waiting_seconds=(0.1, 0.2, 0.3))
-        agent = Tzara(config=config)
+        config = SiaConfig(waiting_seconds=(0.1, 0.2, 0.3))
+        agent = Sia(config=config)
         agent._factory.create = fake_creator(Slow.replying("Hello there"))  # type: ignore[method-assign]
         agent._create_agent()
         events = list(agent.run("hi"))
@@ -1075,10 +1075,10 @@ class TestTheUserIsToldWhatIsGoingOn:
 
     def test_a_quick_reply_says_nothing_extra(self):
         from helpers import RecordingFakeModel, fake_creator
-        from tzara.agent import Tzara
-        from tzara.agent.events import Progress
+        from sia.agent import Sia
+        from sia.agent.events import Progress
 
-        agent = Tzara(config=TzaraConfig())
+        agent = Sia(config=SiaConfig())
         agent._factory.create = fake_creator(RecordingFakeModel.replying("Hello there"))  # type: ignore[method-assign]
         agent._create_agent()
         assert not [e for e in agent.run("hi") if isinstance(e, Progress)]
@@ -1089,7 +1089,7 @@ class TestTheAppIsSearchedForTheModel:
 
     @staticmethod
     def router():
-        from tzara.agent.routing import AppRouter
+        from sia.agent.routing import AppRouter
 
         return AppRouter({"notion": ("notion__notion-search", "query")})
 
@@ -1112,15 +1112,15 @@ class TestTheAppIsSearchedForTheModel:
         assert self.router().route("a notional idea") is None  # whole words only
 
     def test_the_search_call_cannot_be_mistaken_for_researchs(self):
-        from tzara.agent.routing import AppRouter, ResearchRouter
+        from sia.agent.routing import AppRouter, ResearchRouter
 
         assert ResearchRouter.ROUTED not in AppRouter.ROUTED
 
     def test_only_a_search_tool_among_the_given_ones_is_used(self, hub):
         from helpers import RecordingFakeModel, fake_creator
-        from tzara.agent import Tzara
+        from sia.agent import Sia
 
-        agent = Tzara(config=TzaraConfig(), mcp=hub(demo()))
+        agent = Sia(config=SiaConfig(), mcp=hub(demo()))
         assert agent._app_searches() == {}  # the demo app has no search tool
         agent._factory.create = fake_creator(RecordingFakeModel.replying("Hi"))  # type: ignore[method-assign]
         agent._create_agent()
@@ -1130,5 +1130,5 @@ class TestTheAppIsSearchedForTheModel:
         router = self.router()
         on_notion = "[Screen context]\nApp: Google Chrome\nAddress: https://app.notion.com/p/x-42\n"
         assert router.route("add a paragraph to this Notion page", on_notion) is None
-        elsewhere = "[Screen context]\nApp: Code\nWindow: tzara\n"
+        elsewhere = "[Screen context]\nApp: Code\nWindow: sia\n"
         assert router.route("add a paragraph to my Notion page called MCP Test", elsewhere)

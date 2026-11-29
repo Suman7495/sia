@@ -1,11 +1,11 @@
 import pytest
 
+from sia.agent.events import AssistantDelta
+from sia.agent.screen import Route, ScreenBlock, ScreenContext, ScreenPage
+from sia.config import ScreenSettings
+from sia.prompts import Prompts
+from sia.tools.web import PageContent, WebError
 from test_agent import agent_with_fake_model, human_texts
-from tzara.agent.events import AssistantDelta
-from tzara.agent.screen import Route, ScreenBlock, ScreenContext, ScreenPage
-from tzara.config import ScreenSettings
-from tzara.prompts import Prompts
-from tzara.tools.web import PageContent, WebError
 
 SETTINGS = ScreenSettings()
 PAGE = ScreenContext("Safari", "CORS guide", "https://example.com/cors", "Browsers block it.")

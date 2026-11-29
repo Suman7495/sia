@@ -16,7 +16,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 from rich.console import Console
 
-from tzara.agent.events import (
+from sia.agent.events import (
     AgentEvent,
     AssistantDelta,
     RunCompleted,
@@ -68,7 +68,7 @@ class ScriptedConsole(Console):
 
 
 class FakeAgent:
-    """Stands in for :class:`tzara.agent.Tzara` in CLI tests.
+    """Stands in for :class:`sia.agent.Sia` in CLI tests.
 
     Attributes:
         created: Every instance created, in order.
@@ -133,7 +133,7 @@ class FakeAgent:
 
 
 class StreamingFakeAgent:
-    """Stands in for :class:`tzara.agent.Tzara` in server tests.
+    """Stands in for :class:`sia.agent.Sia` in server tests.
 
     Like the real agent it can be cancelled from another thread: ``cancel()``
     makes a reply in progress fail, as closing the model's connection does.
@@ -204,7 +204,7 @@ class StreamingFakeAgent:
 
     def write(self, request: Any) -> Any:
         """Write a fixed text, recording the request."""
-        from tzara.agent.writer import WriteResult
+        from sia.agent.writer import WriteResult
 
         type(self).writes.append(request)
         return WriteResult("Sounds good!", "reply", "chat", "nothing")
@@ -380,7 +380,7 @@ class FakeRunner:
         self._handler = handler
 
     def run(self, args: Sequence[str]) -> Any:
-        from tzara.installer.commands import CommandResult
+        from sia.installer.commands import CommandResult
 
         command = list(args)
         self.calls.append(command)
@@ -396,8 +396,8 @@ def personal_memory(directory: Any = None, **settings: Any) -> Any:
     """A memory that is certainly on, in RAM or in ``directory``."""
     from dataclasses import replace
 
-    from tzara.config import MemorySettings
-    from tzara.memory import PersonalMemory
+    from sia.config import MemorySettings
+    from sia.memory import PersonalMemory
 
     memory = PersonalMemory.open(replace(MemorySettings(), **settings), directory)
     assert memory is not None

@@ -11,8 +11,8 @@ from types import SimpleNamespace
 from typing import Any
 from xml.etree import ElementTree
 
-from tzara.config import JobSettings
-from tzara.jobs import (
+from sia.config import JobSettings
+from sia.jobs import (
     Approvals,
     JobKinds,
     JobRecord,
@@ -20,9 +20,9 @@ from tzara.jobs import (
     JobServices,
     OutputFolder,
 )
-from tzara.mcp.hub import ServerStatus
-from tzara.prompts import JobPrompts
-from tzara.tools.web import PageContent, SearchHit, WebError
+from sia.mcp.hub import ServerStatus
+from sia.prompts import JobPrompts
+from sia.tools.web import PageContent, SearchHit, WebError
 
 PROMPTS = JobPrompts()
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -187,6 +187,16 @@ class FakeHub:
         return [args for _, name, args in self.calls if name == tool]
 
 
+class FakeMailDomains:
+    """Which domains take mail (``None``: unknown); a domain not listed takes mail."""
+
+    def __init__(self, answers: dict[str, bool | None] | None = None) -> None:
+        self.answers = answers or {}
+
+    def accepts_mail(self, domain: str) -> bool | None:
+        return self.answers.get(domain, True)
+
+
 class Rig:
     """Everything a task needs, made of fakes, and a way to run one to its end."""
 
@@ -201,6 +211,12 @@ class Rig:
         researcher: Any = None,
         history: Path | None = None,
         personal: Any = None,
+        leads: Any = None,
+        mail_domains: Any = None,
+        linkedin: Any = None,
+        linkedin_log: Any = None,
+        mailbox: Any = None,
+        patterns: Any = None,
     ) -> None:
         self.model = model
         self.settings = settings or FAST
@@ -217,6 +233,12 @@ class Rig:
             prompts=PROMPTS,
             outputs=self.outputs,
             approvals=self.approvals,
+            leads=leads,
+            mail_domains=mail_domains,
+            linkedin=linkedin,
+            linkedin_log=linkedin_log,
+            mailbox=mailbox,
+            patterns=patterns,
         )
         self.runner = JobRunner(JobKinds.factories(), self.services, history)
 

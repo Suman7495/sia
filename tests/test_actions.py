@@ -7,12 +7,12 @@ from uuid import uuid4
 
 from langchain_core.messages import AIMessage
 
-from tzara.agent.actions import ActionNote, ActionRecord
-from tzara.agent.activity import Activity
-from tzara.agent.routing import PromiseRetry
-from tzara.agent.screen import ScreenBlock, ScreenContext
-from tzara.config import McpSettings, ScreenSettings
-from tzara.prompts import Prompts
+from sia.agent.actions import ActionNote, ActionRecord
+from sia.agent.activity import Activity
+from sia.agent.routing import PromiseRetry
+from sia.agent.screen import ScreenBlock, ScreenContext
+from sia.config import McpSettings, ScreenSettings
+from sia.prompts import Prompts
 
 
 class TestTheNoteOfWhatWasDone:
@@ -130,7 +130,7 @@ class TestPromisesAreKept:
 class TestTheOpenPageIsReadFirst:
     @staticmethod
     def router(page):
-        from tzara.agent.routing import AppRouter
+        from sia.agent.routing import AppRouter
 
         return AppRouter(
             {"notion": ("notion__notion-search", "query")},

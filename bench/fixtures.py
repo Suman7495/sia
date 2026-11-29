@@ -72,7 +72,7 @@ I build local-first AI agents that run on your own machine, so your data stays y
 
 Experience
 Founder & CTO - Telekinesis AI (2024 - present)
-Built Tzara, a personal AI agent for the Mac. Raised a pre-seed round and shipped to 300 beta users.
+Built Sia, a personal AI agent for the Mac. Raised a pre-seed round and shipped to 300 beta users.
 Head of Machine Learning - Nimbus Labs, Berlin (2021 - 2024)
 Led a team of 9 on speech and vision models and cut inference cost by 60%.
 Research Engineer - TU Darmstadt, Robotics Lab (2015 - 2021)
@@ -81,7 +81,7 @@ Skills
 Machine learning - Robotics - Python - Swift - Product strategy - Team leadership
 
 Recent posts
-We shipped Tzara 0.1 to our first 300 users. Three lessons from the launch..."""
+We shipped Sia 0.1 to our first 300 users. Three lessons from the launch..."""
 
     LINKEDIN_ABOUT = LINKEDIN_PROFILE.split("About\n")[1].split("\n\nExperience")[0]
 

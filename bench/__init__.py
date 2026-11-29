@@ -1,4 +1,4 @@
-"""TzaraBench: does Tzara do the work of a chief of staff? Tasks, checks, a runner and a report.
+"""SiaBench: does Sia do the work of a chief of staff? Tasks, checks, a runner and a report.
 
 Unlike the unit tests, which guard behaviour, the benchmark measures how well the agent does real
 tasks: understand an email chain, draft and edit a reply, find and change a Notion page, read a

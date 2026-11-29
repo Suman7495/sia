@@ -14,11 +14,11 @@ from urllib.parse import parse_qs
 import pytest
 from mcp.shared.auth import OAuthClientInformationFull
 
-from tzara.config import McpSettings
-from tzara.mcp import McpAuthExpired, McpHub, McpServerConfig
-from tzara.mcp.hub import AuthReplies
-from tzara.mcp.oauth import TokenFile
-from tzara.mcp.tools import ErrorText
+from sia.config import McpSettings
+from sia.mcp import McpAuthExpired, McpHub, McpServerConfig
+from sia.mcp.hub import AuthReplies
+from sia.mcp.oauth import TokenFile
+from sia.mcp.tools import ErrorText
 
 FLAKY = str(Path(__file__).with_name("mcp_flaky_server.py"))
 
@@ -34,7 +34,7 @@ def never_run_third_party_programs(monkeypatch):
             raise AssertionError(f"a test tried to start {command}")
         return real_which(command, *args, **kwargs)
 
-    monkeypatch.setattr("tzara.mcp.hub.shutil.which", which)
+    monkeypatch.setattr("sia.mcp.hub.shutil.which", which)
 
 
 class FakeNotion:
@@ -180,7 +180,7 @@ def signed_in_file(tmp_path: Path, notion: FakeNotion, *, expiry: float | None, 
         {"access_token": "old-access", "token_type": "Bearer", "refresh_token": "good-refresh"},
     )
     client = OAuthClientInformationFull(
-        client_id="tzara",
+        client_id="sia",
         redirect_uris=["http://127.0.0.1:8929/callback"],  # type: ignore[list-item]
     )
     file.put("remote", "client", client.model_dump(mode="json", exclude_none=True))
@@ -280,7 +280,7 @@ class TestSigningInAfterARestart:
 
     def test_pressing_sign_in_does_not_try_the_old_refresh_token(self, tmp_path, notion):
         """Sign in is asked for because what is saved does not work: it goes to the browser."""
-        from tzara.mcp.oauth import CallbackServer, RemoteSignInProvider
+        from sia.mcp.oauth import CallbackServer, RemoteSignInProvider
 
         signed_in_file(tmp_path, notion, expiry=time.time() - 100, endpoints=True)
         provider = RemoteSignInProvider(TokenFile(tmp_path / "auth.json"), 8929)
@@ -342,7 +342,7 @@ def faked_fixture():
         hub._sessions["fake"] = session  # type: ignore[assignment]
         hub._connected_once.add("fake")
         hub._status["fake"] = hub._status.get("fake") or __import__(
-            "tzara.mcp.hub", fromlist=["ServerStatus"]
+            "sia.mcp.hub", fromlist=["ServerStatus"]
         ).ServerStatus("fake", connected=True)
         hub._last_ok["fake"] = time.monotonic()
         hubs.append(hub)
@@ -462,8 +462,8 @@ class TestSignInReplies:
             hub.call("fake", "list-things", {})
 
     def test_the_tool_hands_the_model_a_sentence(self, faked):
-        from tzara.mcp.tools import McpTool
-        from tzara.prompts import Prompts
+        from sia.mcp.tools import McpTool
+        from sia.prompts import Prompts
 
         hub, _ = faked([text_result(self.M365)])
         remote = SimpleNamespace(name="list-mail-messages", input_schema={"type": "object"})
@@ -569,8 +569,8 @@ class TestPlainErrors:
         assert len(ErrorText.plain("word " * 500)) <= ErrorText.MAX_ERROR + 1
 
     def test_the_model_reads_the_sentence_with_the_error_prefix(self, faked):
-        from tzara.mcp.tools import McpTool
-        from tzara.prompts import Prompts
+        from sia.mcp.tools import McpTool
+        from sia.prompts import Prompts
 
         hub, _ = faked([text_result(self.TRASH, is_error=True)])
         remote = SimpleNamespace(name="notion-update-page", input_schema={"type": "object"})
@@ -629,7 +629,7 @@ class TestTheModelKeepsTheArgumentNamesThatMatter:
     }
 
     def test_names_required_choices_and_references_survive(self):
-        from tzara.mcp.tools import McpTools
+        from sia.mcp.tools import McpTools
 
         short = McpTools.compact(self.CREATE_PAGES)
         assert short["required"] == ["pages"]

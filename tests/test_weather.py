@@ -5,9 +5,9 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from tzara.config import WebSettings
-from tzara.tools.weather import WeatherReport
-from tzara.tools.web import WebError
+from sia.config import WebSettings
+from sia.tools.weather import WeatherReport
+from sia.tools.web import WebError
 
 FORECAST = {
     "current": {

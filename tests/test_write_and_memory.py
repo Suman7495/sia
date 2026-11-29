@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from helpers import RecordingFakeModel, personal_memory
-from tzara.agent.writer import InlineWriter, WriteRequest
-from tzara.config import TzaraConfig
+from sia.agent.writer import InlineWriter, WriteRequest
+from sia.config import SiaConfig
 
 
 def writer(model, personal=None):
-    return InlineWriter(lambda: model, TzaraConfig(), personal)
+    return InlineWriter(lambda: model, SiaConfig(), personal)
 
 
 class TestWhereAndWhat:
@@ -197,7 +197,7 @@ class TestReadingTheMemory:
 
 class TestCarryingOnAnOldConversation:
     def test_an_earlier_conversation_comes_back_and_the_current_one_is_kept(self):
-        from tzara.agent.memory import ConversationMemory
+        from sia.agent.memory import ConversationMemory
 
         memory = personal_memory()
         conversation = ConversationMemory(log=memory.log)
@@ -218,7 +218,7 @@ class TestCarryingOnAnOldConversation:
         assert conversation.resume(second)
 
     def test_an_unknown_conversation_changes_nothing(self):
-        from tzara.agent.memory import ConversationMemory
+        from sia.agent.memory import ConversationMemory
 
         conversation = ConversationMemory(log=personal_memory().log)
         conversation.record("user", "hi")

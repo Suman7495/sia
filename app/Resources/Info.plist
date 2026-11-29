@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Tzara</string>
+    <string>Sia</string>
     <key>CFBundleDisplayName</key>
-    <string>Tzara</string>
+    <string>Sia</string>
     <key>CFBundleIdentifier</key>
-    <string>ai.telekinesis.tzara.app</string>
+    <string>ai.telekinesis.sia.app</string>
     <key>CFBundleExecutable</key>
-    <string>Tzara</string>
+    <string>Sia</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleVersion</key>
@@ -21,15 +21,15 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSLocationUsageDescription</key>
-    <string>Tzara uses your city to answer questions about the weather and what is near you. Only the city name is used, never your exact position.</string>
+    <string>Sia uses your city to answer questions about the weather and what is near you. Only the city name is used, never your exact position.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>Tzara uses your city to answer questions about the weather and what is near you. Only the city name is used, never your exact position.</string>
+    <string>Sia uses your city to answer questions about the weather and what is near you. Only the city name is used, never your exact position.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Tzara listens through the microphone while you record a meeting, to write down what you say. The recording is turned into text on this Mac and is not kept.</string>
+    <string>Sia listens through the microphone while you record a meeting, to write down what you say. The recording is turned into text on this Mac and is not kept.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Tzara turns what is said in a meeting into text on this Mac, so it can write your notes and next steps. Nothing is sent to Apple.</string>
+    <string>Sia turns what is said in a meeting into text on this Mac, so it can write your notes and next steps. Nothing is sent to Apple.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Tzara listens to the other people in a meeting, through the sound your Mac plays, to write down what they say. It is turned into text on this Mac.</string>
+    <string>Sia listens to the other people in a meeting, through the sound your Mac plays, to write down what they say. It is turned into text on this Mac.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

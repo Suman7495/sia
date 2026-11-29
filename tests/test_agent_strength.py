@@ -10,12 +10,12 @@ import httpx
 import pytest
 
 from helpers import RecordingFakeModel, personal_memory
-from tzara.agent.commands import MemoryCommands
-from tzara.agent.routing import QuestionRules
-from tzara.agent.textedit import TextEdit
-from tzara.agent.writer import InlineWriter, WriteRequest
-from tzara.config import MemorySettings, TzaraConfig, WebSettings
-from tzara.tools.weather import WeatherReport
+from sia.agent.commands import MemoryCommands
+from sia.agent.routing import QuestionRules
+from sia.agent.textedit import TextEdit
+from sia.agent.writer import InlineWriter, WriteRequest
+from sia.config import MemorySettings, SiaConfig, WebSettings
+from sia.tools.weather import WeatherReport
 
 LETTER = (
     "Hi Anna,\n\nI wanted to ask about Warsaw. Are you free?\n\n"
@@ -23,7 +23,7 @@ LETTER = (
 )
 
 
-EDIT = TextEdit(TzaraConfig().write)
+EDIT = TextEdit(SiaConfig().write)
 
 
 class TestEditsDoneInCode:
@@ -77,7 +77,7 @@ class TestEditsDoneInCode:
 class TestTheWriterEdits:
     @staticmethod
     def writer(model):
-        return InlineWriter(lambda: model, TzaraConfig(), None)
+        return InlineWriter(lambda: model, SiaConfig(), None)
 
     def test_a_paragraph_is_deleted_with_no_model_request(self):
         model = RecordingFakeModel.replying("never used")
@@ -180,9 +180,9 @@ class TestMemoryCommands:
 
 class TestWeatherWithoutAPlace:
     def test_the_home_city_is_used_and_otherwise_the_user_is_asked(self):
-        from tzara.config import ResearchSettings
-        from tzara.prompts import Prompts
-        from tzara.tools.research import Researcher
+        from sia.config import ResearchSettings
+        from sia.prompts import Prompts
+        from sia.tools.research import Researcher
 
         def service(request: httpx.Request) -> httpx.Response:
             if "geocoding" in request.url.host:
@@ -258,11 +258,11 @@ class TestKnowingWhereTheUserIs:
         ]
 
     def test_the_agent_turns_near_me_into_the_place(self):
-        from tzara.agent.agent import Tzara
+        from sia.agent.agent import Sia
 
-        agent = Tzara.__new__(Tzara)
+        agent = Sia.__new__(Sia)
         agent._turn_place = "Darmstadt, Germany"
-        agent._near_me = re.compile(TzaraConfig().write.near_me, re.IGNORECASE)
+        agent._near_me = re.compile(SiaConfig().write.near_me, re.IGNORECASE)
         assert agent._localised("best pizza near me") == "best pizza in Darmstadt, Germany"
         assert agent._localised("what is the weather here") == (
             "what is the weather in Darmstadt, Germany"
@@ -272,7 +272,7 @@ class TestKnowingWhereTheUserIs:
 class TestTasksAreCombinedAndRemembered:
     @staticmethod
     def writer(model, memory=None, gather=None, record=None):
-        return InlineWriter(lambda: model, TzaraConfig(), memory, gather=gather, record=record)
+        return InlineWriter(lambda: model, SiaConfig(), memory, gather=gather, record=record)
 
     def test_several_edits_are_done_one_at_a_time(self):
         writer = self.writer(RecordingFakeModel.replying(""))
@@ -348,7 +348,7 @@ class TestTasksAreCombinedAndRemembered:
 class TestNoInventedSignature:
     def test_a_made_up_name_after_the_sign_off_is_dropped_but_the_users_is_kept(self):
         memory = personal_memory()
-        w = InlineWriter(lambda: None, TzaraConfig(), memory)  # type: ignore[arg-type,return-value]
+        w = InlineWriter(lambda: None, SiaConfig(), memory)  # type: ignore[arg-type,return-value]
         text = "Hi Anna,\n\nSee you Friday.\n\nBest regards,  \nSarah"
         assert w._without_invented_name(text).endswith("Best regards,")
         memory.capture.learn("my name is Sam")
@@ -358,12 +358,12 @@ class TestNoInventedSignature:
 class TestTheModelCanReadTheScreenItself:
     @staticmethod
     def tool(context):
-        from tzara.tools.screen import ReadScreen
+        from sia.tools.screen import ReadScreen
 
         return ReadScreen("d", lambda: context, lambda c: "", (500, 200), "[notice]")
 
     def test_it_returns_what_the_app_sent_and_marks_it_as_data(self):
-        from tzara.agent.screen import ScreenContext
+        from sia.agent.screen import ScreenContext
 
         context = ScreenContext(
             app="Outlook",
@@ -379,8 +379,8 @@ class TestTheModelCanReadTheScreenItself:
         assert "Nothing was read" in self.tool(None)._run("all")
 
     def test_the_message_says_what_more_is_on_the_screen(self):
-        from tzara.agent.screen import ScreenBlock, ScreenContext
-        from tzara.config import ScreenSettings
+        from sia.agent.screen import ScreenBlock, ScreenContext
+        from sia.config import ScreenSettings
 
         context = ScreenContext(app="Outlook", window="Re: Invoice")
         block = ScreenBlock.wrap(
@@ -390,9 +390,9 @@ class TestTheModelCanReadTheScreenItself:
         assert block.index("More on screen") < block.index(ScreenBlock.END)
 
     def test_recall_includes_the_last_task_for_like_last_time(self):
-        from tzara.memory import Task
-        from tzara.prompts import Prompts
-        from tzara.tools.memory import Memory
+        from sia.memory import Task
+        from sia.prompts import Prompts
+        from sia.tools.memory import Memory
 
         memory = personal_memory()
         memory.tasks.remember(
@@ -405,10 +405,10 @@ class TestTheModelCanReadTheScreenItself:
 
 class TestAClaimWithNoToolIsNotLetStand:
     def test_taken_care_of_is_a_claim_even_with_no_app_connected(self):
-        from tzara.agent.agent import Tzara
+        from sia.agent.agent import Sia
 
-        agent = Tzara.__new__(Tzara)
-        agent._config = TzaraConfig()
+        agent = Sia.__new__(Sia)
+        agent._config = SiaConfig()
         agent._activity = SimpleNamespace(tools_run=set(), actions=[])  # type: ignore[assignment]
         for reply in [
             "I've taken care of the invoice and confirmed the meeting.",
@@ -422,7 +422,7 @@ class TestAClaimWithNoToolIsNotLetStand:
 
 class TestTheUsersOwnContentIsSearchedInTheirApps:
     def test_my_notes_and_the_data_room_go_to_the_connected_app_without_naming_it(self):
-        from tzara.agent.routing import AppRouter
+        from sia.agent.routing import AppRouter
 
         router = AppRouter({"notion": ("notion__notion-search", "query")})
         for text in [
@@ -445,7 +445,7 @@ class TestTheUsersOwnContentIsSearchedInTheirApps:
         assert EDIT.target_missing("delete the ninth paragraph", three)
         assert not EDIT.target_missing("delete the second paragraph", three)
         assert not EDIT.target_missing("delete the last paragraph", three)
-        writer = InlineWriter(lambda: RecordingFakeModel.replying("never"), TzaraConfig(), None)
+        writer = InlineWriter(lambda: RecordingFakeModel.replying("never"), SiaConfig(), None)
         result = writer.write(
             WriteRequest(app="Outlook", field=three, instruction="delete the ninth paragraph")
         )
@@ -455,15 +455,15 @@ class TestTheUsersOwnContentIsSearchedInTheirApps:
 class TestVerifyAndRetrieve:
     @staticmethod
     def agent(tools_run, actions):
-        from tzara.agent.agent import Tzara
+        from sia.agent.agent import Sia
 
-        agent = Tzara.__new__(Tzara)
-        agent._config = TzaraConfig()
+        agent = Sia.__new__(Sia)
+        agent._config = SiaConfig()
         agent._activity = SimpleNamespace(tools_run=set(tools_run), actions=actions)  # type: ignore[assignment]
         return agent
 
     def test_a_reply_that_claims_success_after_a_tool_failed_gets_the_error(self):
-        from tzara.agent.actions import ActionRecord
+        from sia.agent.actions import ActionRecord
 
         failed = ActionRecord(
             "notion__notion-update-page", "pg_1", "failed: Error: old_str not found"
@@ -482,7 +482,7 @@ class TestVerifyAndRetrieve:
     def test_the_page_found_first_is_read_for_the_model(self):
         from langchain_core.messages import HumanMessage, ToolMessage
 
-        from tzara.agent.routing import AppRouter
+        from sia.agent.routing import AppRouter
 
         router = AppRouter(
             {"notion": ("notion__notion-search", "query")},
@@ -512,8 +512,8 @@ class TestVerifyAndRetrieve:
     def test_with_apps_connected_only_a_clear_web_question_is_forced_to_research(self):
         from langchain_core.messages import HumanMessage
 
-        from tzara.agent.routing import ResearchRouter
-        from tzara.config import ResearchSettings
+        from sia.agent.routing import ResearchRouter
+        from sia.config import ResearchSettings
 
         rules = QuestionRules(ResearchSettings())
         router = ResearchRouter(rules, apps_connected=lambda: True, clearly_web=rules.topical)
@@ -545,7 +545,7 @@ class TestTranslating:
 
     def run_write(self, instruction, reply, field=None):
         model = RecordingFakeModel.replying(reply)
-        writer = InlineWriter(lambda: model, TzaraConfig(), None)
+        writer = InlineWriter(lambda: model, SiaConfig(), None)
         result = writer.write(
             WriteRequest(
                 app="Microsoft Outlook",
@@ -588,7 +588,7 @@ class TestTranslating:
 
     def test_a_translation_that_comes_back_unchanged_is_asked_again(self):
         model = RecordingFakeModel.replying(self.EMAIL, "Hello Anna, can we meet?")
-        writer = InlineWriter(lambda: model, TzaraConfig(), None)
+        writer = InlineWriter(lambda: model, SiaConfig(), None)
         result = writer.write(
             WriteRequest(
                 app="Outlook", field=self.EMAIL, instruction="Translate this into English."

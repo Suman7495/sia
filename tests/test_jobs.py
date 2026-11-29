@@ -17,14 +17,15 @@ from jobs_helpers import (
     PROMPTS,
     FakeBackend,
     FakeHub,
+    FakeMailDomains,
     FakeReader,
     Rig,
     ScriptedModel,
     sheet_rows,
     sheet_table,
 )
-from tzara.config import JobSettings, TzaraConfig
-from tzara.jobs import (
+from sia.config import JobSettings, SiaConfig
+from sia.jobs import (
     Approvals,
     JobContext,
     JobKinds,
@@ -33,10 +34,79 @@ from tzara.jobs import (
     OutputFolder,
     XlsxWriter,
 )
-from tzara.tools.web import SearchHit
+from sia.jobs.history import LeadHistory
+from sia.jobs.kinds.leads import LeadsJob
+from sia.jobs.mailcheck import MailDomains
+from sia.jobs.outputs import Link
+from sia.tools.web import SearchHit
+
+
+class TestMailDomains:
+    """The DNS reading, on canned answers (nothing here touches the network)."""
+
+    @staticmethod
+    def answer(ident: bytes, code: int, records: list[tuple[int, bytes]]) -> bytes:
+        header = (
+            ident
+            + (0x8180 | code).to_bytes(2, "big")
+            + b"\x00\x01"
+            + len(records).to_bytes(2, "big")
+        )
+        body = header + b"\x00\x00\x00\x00" + b"\x01a\x02de\x00\x00\x0f\x00\x01"
+        for kind, data in records:
+            body += b"\xc0\x0c" + kind.to_bytes(2, "big") + b"\x00\x01\x00\x00\x00\x3c"
+            body += len(data).to_bytes(2, "big") + data
+        return body
+
+    def test_an_mx_record_means_the_domain_takes_mail(self):
+        mx = b"\x00\x0a\x04mail\xc0\x0c"
+        data = self.answer(b"ab", 0, [(15, mx)])
+        assert MailDomains.has_records(data, b"ab", MailDomains.MX) is True
+
+    def test_a_missing_domain_or_a_null_mx_takes_none(self):
+        assert MailDomains.has_records(self.answer(b"ab", 3, []), b"ab", 15) is False
+        assert (
+            MailDomains.has_records(self.answer(b"ab", 0, [(15, b"\x00\x00\x00")]), b"ab", 15)
+            is False
+        )
+
+    def test_a_failed_or_foreign_answer_is_unknown_not_no(self):
+        assert MailDomains.has_records(self.answer(b"ab", 2, []), b"ab", 15) is None
+        assert MailDomains.has_records(self.answer(b"zz", 0, []), b"ab", 15) is None
+        assert MailDomains.has_records(b"short", b"ab", 15) is None
+
+
+class TestLeadHistory:
+    def test_it_remembers_across_restarts_and_keeps_the_file_private(self, tmp_path):
+        path = tmp_path / "data" / "seen.json"
+        history = LeadHistory(path)
+        history.add([("alpha.de", "Alpha GmbH")], ["https://www.linkedin.com/in/anna"])
+        again = LeadHistory(path)
+        assert again.knows_company("ALPHA.de") and again.knows_company("x", "alpha gmbh")
+        assert again.knows_person("https://www.linkedin.com/in/anna")
+        assert not again.knows_company("beta.de")
+        assert oct(path.stat().st_mode)[-3:] == "600"
 
 
 class TestXlsxWriter:
+    def test_links_are_clickable_and_other_schemes_are_plain_text(self, tmp_path):
+        path = tmp_path / "links.xlsx"
+        XlsxWriter.write(
+            path,
+            ["a", "b", "c"],
+            [
+                [
+                    Link("https://x.example/p?a=1&b=2", "x"),
+                    "https://y.example",
+                    Link("file:///etc/passwd", "no"),
+                ]
+            ],
+        )
+        with zipfile.ZipFile(path) as archive:
+            rels = archive.read("xl/worksheets/_rels/sheet1.xml.rels").decode()
+        assert rels.count("<Relationship ") == 2 and "a=1&amp;b=2" in rels and "file:" not in rels
+        assert sheet_table(path)[0]["c"] == "no"
+
     def test_the_file_reads_back_with_its_numbers_and_escaped_text(self, tmp_path):
         path = tmp_path / "t.xlsx"
         XlsxWriter.write(path, ["Name", "Count"], [["A & B <x>", 3], ["", None]])
@@ -159,7 +229,7 @@ class TestRunner:
         assert time.monotonic() - started < 1 and not record.open
 
     def test_stopping_a_task_stops_it(self, tmp_path):
-        from tzara.jobs import Job
+        from sia.jobs import Job
 
         rig = Rig(tmp_path, ScriptedModel())
         pending = threading.Event()
@@ -274,7 +344,9 @@ class TestLeads:
         people = {r["Person"]: r for r in rows if r["Person"]}
         assert set(people) == {"Anna Berg", "Jonas Weber"}  # two people at one company
         anna = people["Anna Berg"]
-        assert anna["LinkedIn (from search result)"] == "https://de.linkedin.com/in/anna-berg"
+        # A profile's plain address (no country site), as link text; the match says how sure.
+        assert anna["LinkedIn"] == "linkedin.com/in/anna-berg"
+        assert anna["LinkedIn match"] == PROMPTS.match_strong
         assert anna["E-mail"] == "anna.berg@alpha.de"  # built like thomas.meier@alpha.de
         assert "inferred" in anna["E-mail source"] and "not verified" in anna["E-mail source"]
         assert anna["Company e-mail"] == "info@alpha.de"
@@ -282,13 +354,81 @@ class TestLeads:
         assert anna["Phone"] == "+49 (0)711 555 0123"
         assert anna["Phone source"] == "company phone, found on https://alpha.de/kontakt"
         columns = list(PROMPTS.leads_columns)
-        assert columns[:5] == ["Person", "Role", "E-mail", "Phone", "LinkedIn (from search result)"]
+        assert columns[:3] == ["Score", "Person", "Role"] and len(columns) == len(LeadsJob.KEYS)
         assert anna["Found on"] == "https://list.example/top" and anna["Website"] == "alpha.de"
+        assert anna["E-mail check"] == PROMPTS.email_check_unknown  # no DNS in this rig
         by_company = [r["Company"] for r in rows]
         assert "Beta AG" in by_company and "Invented Corp" not in by_company
         beta = next(r for r in rows if r["Company"] == "Beta AG")
-        assert beta["Status"] == PROMPTS.status_no_contact and not beta["Person"]
+        # No website and no person: not a lead, kept in the sheet with the reason.
+        assert beta["Status"].startswith("Dropped") and not beta["Person"]
         assert "2 people" in record.summary and "2 with an e-mail" in record.summary
+
+    def test_website_linkedin_and_email_are_clickable_in_the_sheet(self, tmp_path):
+        record = self.rig(tmp_path).run("leads", "Find German machine builders")
+        with zipfile.ZipFile(record.files[0]) as archive:
+            sheet = archive.read("xl/worksheets/sheet1.xml").decode()
+            rels = archive.read("xl/worksheets/_rels/sheet1.xml.rels").decode()
+        assert "<hyperlink " in sheet and 'TargetMode="External"' in rels
+        for target in (
+            "https://alpha.de",
+            "https://www.linkedin.com/in/anna-berg",
+            "mailto:anna.berg@alpha.de",
+        ):
+            assert f'Target="{target}"' in rels
+
+    def test_a_guessed_address_on_a_domain_without_mail_is_dropped(self, tmp_path):
+        rig = self.rig(tmp_path, mail_domains=FakeMailDomains({"alpha.de": False}))
+        rows = sheet_table(Path(rig.run("leads", "Find German machine builders").files[0]))
+        anna = next(r for r in rows if r["Person"] == "Anna Berg")
+        assert anna["E-mail"] == "" and anna["LinkedIn"]  # the person stays; no made-up address
+
+    def test_companies_come_first_from_linkedin_company_pages(self, tmp_path):
+        found = {
+            "site:linkedin.com/company": [
+                SearchHit(
+                    "Alpha GmbH | LinkedIn",
+                    "https://de.linkedin.com/company/alpha-gmbh?trk=x",
+                    "Industrial automation · Stuttgart · 51-200 employees",
+                ),
+                SearchHit(
+                    "Not a company page", "https://www.linkedin.com/in/someone", "Alpha GmbH"
+                ),
+            ],
+            **SEARCH_RESULTS,
+        }
+        rig = Rig(tmp_path, leads_model(), FakeBackend(found), FakeReader(ALPHA_SITE))
+        rows = sheet_table(Path(rig.run("leads", "Find German machine builders").files[0]))
+        alpha = next(r for r in rows if r["Company"] == "Alpha GmbH")
+        assert alpha["Company LinkedIn"] == "linkedin.com/company/alpha-gmbh"
+        assert alpha["Found on"] == "https://www.linkedin.com/company/alpha-gmbh"
+        assert not any(r["Company"] == "Beta AG" for r in rows)  # only what a company page showed
+
+    def test_encyclopedias_are_not_used_to_find_companies(self, tmp_path):
+        rig = self.rig(tmp_path)
+        rig.services.backend.results["Maschinenbau"].append(  # type: ignore[union-attr]
+            SearchHit("Maschinenbau - Wikipedia", "https://de.wikipedia.org/wiki/Maschinenbau", "x")
+        )
+        rig.run("leads", "Find German machine builders")
+        assert not any("wikipedia" in url for url in rig.services.reader.fetched)  # type: ignore[union-attr]
+
+    def test_a_checked_domain_is_labelled(self, tmp_path):
+        rig = self.rig(tmp_path, mail_domains=FakeMailDomains())
+        rows = sheet_table(Path(rig.run("leads", "Find German machine builders").files[0]))
+        anna = next(r for r in rows if r["Person"] == "Anna Berg")
+        assert anna["E-mail check"] == PROMPTS.email_check_ok
+
+    def test_running_it_again_gives_new_companies_not_the_same_ones(self, tmp_path):
+        history = LeadHistory(tmp_path / "seen.json")
+        first = self.rig(tmp_path, leads=history).run("leads", "Find German machine builders")
+        assert first.status == "done"
+        again = self.rig(tmp_path, leads=history).run("leads", "Find German machine builders")
+        assert again.status == "failed" and "already in an earlier list" in again.error
+        # Asked for the old ones too, it repeats; and the history survives a restart.
+        repeat = self.rig(tmp_path, leads=LeadHistory(tmp_path / "seen.json")).run(
+            "leads", "Find German machine builders, including the previous ones"
+        )
+        assert repeat.status == "done"
 
     def test_an_address_shown_on_the_site_is_found_not_inferred(self, tmp_path):
         rig = self.rig(tmp_path)
@@ -298,14 +438,16 @@ class TestLeads:
         assert anna["E-mail"] == "anna.berg@alpha.de"
         assert anna["E-mail source"] == "found on https://alpha.de/team"
 
-    def test_no_pattern_on_the_site_means_no_made_up_address(self, tmp_path):
+    def test_no_pattern_on_the_site_gives_only_a_labelled_guess(self, tmp_path):
         rig = self.rig(tmp_path)
         rig.services.reader.pages = {  # type: ignore[union-attr]
             "https://list.example/top": LIST_PAGE,
             "https://alpha.de/": "info@alpha.de",
         }
         rows = sheet_table(Path(rig.run("leads", "x").files[0]))
-        assert all(not r["E-mail"] for r in rows)
+        anna = next(r for r in rows if r["Person"] == "Anna Berg")
+        assert anna["E-mail"] == "anna.berg@alpha.de"  # the most common pattern, and said so
+        assert "not verified" in anna["E-mail source"] and "guessed" in anna["E-mail source"]
 
     def test_a_person_is_named_only_if_the_result_shows_the_company(self, tmp_path):
         rig = self.rig(tmp_path)
@@ -344,7 +486,7 @@ class TestLeads:
         ],
     )
     def test_a_wrong_person_is_not_taken(self, tmp_path, title, snippet, url, name):
-        from tzara.jobs.companies import ContactFinder
+        from sia.jobs.companies import ContactFinder
 
         finder = ContactFinder(
             JobContext(JobRecord(1, "x", ""), self.rig(tmp_path).services, threading.Event())
@@ -354,7 +496,7 @@ class TestLeads:
         )
 
     def test_a_role_word_far_down_the_snippet_is_not_the_persons_role(self, tmp_path):
-        from tzara.jobs.companies import ContactFinder
+        from sia.jobs.companies import ContactFinder
 
         ctx = JobContext(JobRecord(1, "x", ""), self.rig(tmp_path).services, threading.Event())
         hit = SearchHit(
@@ -367,7 +509,7 @@ class TestLeads:
         )
 
     def test_the_companys_own_name_does_not_make_a_role(self, tmp_path):
-        from tzara.jobs.companies import ContactFinder
+        from sia.jobs.companies import ContactFinder
 
         ctx = JobContext(JobRecord(1, "x", ""), self.rig(tmp_path).services, threading.Event())
         hit = SearchHit(
@@ -380,7 +522,7 @@ class TestLeads:
         )
 
     def test_one_word_borrowed_from_another_role_does_not_count(self, tmp_path):
-        from tzara.jobs.companies import ContactFinder
+        from sia.jobs.companies import ContactFinder
 
         rig = Rig(tmp_path, ScriptedModel())
         ctx = JobContext(JobRecord(1, "x", ""), rig.services, threading.Event())
@@ -400,7 +542,7 @@ class TestLeads:
         assert finder.shows(cto, "HEITEC AG", roles, "Keith Heinzig")
 
     def test_a_surname_equal_to_the_company_is_not_the_company(self, tmp_path):
-        from tzara.jobs.companies import ContactFinder
+        from sia.jobs.companies import ContactFinder
 
         rig = Rig(tmp_path, ScriptedModel())
         finder = ContactFinder(JobContext(JobRecord(1, "x", ""), rig.services, threading.Event()))
@@ -412,7 +554,7 @@ class TestLeads:
         assert not finder.shows(other, "Baumann Automation GmbH", "CTO", "Felix Baumann")
 
     def test_short_titles_match_as_whole_words_and_accents_are_folded(self, tmp_path):
-        from tzara.jobs.companies import ContactFinder
+        from sia.jobs.companies import ContactFinder
 
         finder = ContactFinder(
             JobContext(JobRecord(1, "x", ""), self.rig(tmp_path).services, threading.Event())
@@ -930,7 +1072,7 @@ class TestMeeting:
 
 class TestRequestPaths:
     def test_a_path_with_spaces_inside_a_sentence(self, tmp_path):
-        from tzara.jobs.paths import RequestPaths
+        from sia.jobs.paths import RequestPaths
 
         folder = tmp_path / "Company docs"
         folder.mkdir()
@@ -943,7 +1085,7 @@ class TestRequestPaths:
 
 class TestTheStartTaskTool:
     def test_it_starts_a_task_and_says_so(self, tmp_path):
-        from tzara.tools.jobs import StartTask
+        from sia.tools.jobs import StartTask
 
         rig = Rig(tmp_path, ScriptedModel(), backend=FakeBackend({}), reader=FakeReader({}))
         tool = StartTask(rig.runner, PROMPTS)
@@ -951,13 +1093,13 @@ class TestTheStartTaskTool:
         assert re.match(r"Started task \d+: leads", answer)
 
     def test_a_task_that_cannot_start_returns_what_to_do(self, tmp_path):
-        from tzara.tools.jobs import StartTask
+        from sia.tools.jobs import StartTask
 
         tool = StartTask(Rig(tmp_path, ScriptedModel()).runner, PROMPTS)
         assert tool.invoke({"kind": "meeting", "request": "short"}) == PROMPTS.meeting_need_text
 
     def test_an_unknown_kind_lists_the_real_ones(self, tmp_path):
-        from tzara.tools.jobs import StartTask
+        from sia.tools.jobs import StartTask
 
         tool = StartTask(Rig(tmp_path, ScriptedModel()).runner, PROMPTS)
         answer = tool.invoke({"kind": "dance", "request": "x"})
@@ -965,4 +1107,4 @@ class TestTheStartTaskTool:
 
 
 def test_the_config_default_keeps_jobs_on():
-    assert TzaraConfig().jobs.enabled and TzaraConfig().prompts.jobs is not None
+    assert SiaConfig().jobs.enabled and SiaConfig().prompts.jobs is not None

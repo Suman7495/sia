@@ -1,8 +1,8 @@
-from tzara.prompts import Prompts
+from sia.prompts import Prompts
 
 
 def test_system_prompt_names_the_assistant():
-    assert Prompts().rendered_system().startswith("You are Tzara")
+    assert Prompts().rendered_system().startswith("You are Sia")
 
 
 def test_the_name_can_be_changed():
@@ -11,7 +11,7 @@ def test_the_name_can_be_changed():
 
 def test_the_placeholder_never_reaches_the_model():
     assert "{name}" not in Prompts().rendered_system()
-    assert "Tzara" not in Prompts(assistant_name="Jarvis").rendered_system()
+    assert "Sia" not in Prompts(assistant_name="Jarvis").rendered_system()
 
 
 def test_a_name_containing_braces_is_inserted_literally():

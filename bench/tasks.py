@@ -366,11 +366,11 @@ class TaskSet:
                 "draft a LinkedIn post announcing our seed round of 3 million euros led by Atlas Ventures",
                 Has("Atlas"),
                 HasAny("3 million", "3M", "€3", "3 Mio"),
-                HasAny("Telekinesis", "Tzara"),
+                HasAny("Telekinesis", "Sia"),
                 Words(40, 230),
                 hashtags,
                 id="linkedin-post-seed",
-                facts=("I am the founder and CTO of Telekinesis AI, which builds Tzara",),
+                facts=("I am the founder and CTO of Telekinesis AI, which builds Sia",),
             ),
             write(
                 "write a connection request to Jo Lee, a partner at Atlas Ventures, about on-device AI",
@@ -396,7 +396,7 @@ class TaskSet:
                 HasAny("lesson", "learn"),
                 hashtags,
                 id="linkedin-post-lessons",
-                facts=("I am the founder and CTO of Telekinesis AI, which builds Tzara",),
+                facts=("I am the founder and CTO of Telekinesis AI, which builds Sia",),
             ),
         ]
 

@@ -1,4 +1,4 @@
-"""Runs benchmark tasks against a real Tzara server and scores them."""
+"""Runs benchmark tasks against a real Sia server and scores them."""
 
 from __future__ import annotations
 
@@ -19,12 +19,12 @@ from bench.core import Outcome, Result, Step, Task
 
 
 class BenchServer:
-    """A Tzara server of its own: temporary data folder, free port, the fake Notion connected."""
+    """A Sia server of its own: temporary data folder, free port, the fake Notion connected."""
 
     NOTION = Path(__file__).with_name("fake_notion.py")
 
     def __init__(self, model: str | None = None) -> None:
-        self.directory = Path(tempfile.mkdtemp(prefix="tzarabench-"))
+        self.directory = Path(tempfile.mkdtemp(prefix="siabench-"))
         self.notion_file = self.directory / "notion.json"
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -60,14 +60,14 @@ class BenchServer:
         )
         env = {
             **os.environ,
-            "TZARA_DATA_DIR": str(self.directory),
-            "TZARA_SERVER_PORT": str(self.port),
-            "TZARA_LOG_FILE": str(self.directory / "tzara.log"),
+            "SIA_DATA_DIR": str(self.directory),
+            "SIA_SERVER_PORT": str(self.port),
+            "SIA_LOG_FILE": str(self.directory / "sia.log"),
         }
         if self.model:
-            env["TZARA_MODEL"] = self.model
+            env["SIA_MODEL"] = self.model
         self._process = subprocess.Popen(
-            [sys.executable, "-m", "tzara", "serve"],
+            [sys.executable, "-m", "sia", "serve"],
             env=env,
             stdout=(self.directory / "server.out").open("wb"),
             stderr=subprocess.STDOUT,
@@ -80,7 +80,7 @@ class BenchServer:
                     return
             except (httpx.HTTPError, FileNotFoundError, KeyError):
                 continue
-        raise RuntimeError(f"the server did not become ready; see {self.directory}/tzara.log")
+        raise RuntimeError(f"the server did not become ready; see {self.directory}/sia.log")
 
     def stop(self) -> None:
         if self._process is not None:
@@ -260,7 +260,7 @@ class Report:
         score = 100 * sum(r.score for r in results) / max(len(results), 1)
         lines = [
             "",
-            f"TzaraBench  model {model}  {len(results)} tasks",
+            f"SiaBench  model {model}  {len(results)} tasks",
             f"PASSED {passed}/{len(results)}   mean score {score:.0f}%",
             "",
             *cls.table(results, "area"),

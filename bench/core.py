@@ -404,7 +404,7 @@ class Task:
             ``writing``, ``recovery``.
         steps: The messages, in order.
         checks: What must hold after the last step.
-        facts: What Tzara is told to remember first.
+        facts: What Sia is told to remember first.
         pages: The fake Notion's pages at the start (title to content).
         trashed: Titles of pages that are in the trash.
         network: Needs the internet (the weather, the web).

@@ -234,6 +234,64 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// The name typed to install a model that is not in the list, like `gemma3:4b`.
+    @Published var customModel = ""
+    /// The model being removed right now.
+    @Published private(set) var removing: String?
+
+    /// The models that are on this Mac, which can be removed.
+    var localModels: [ModelChoice] {
+        providers.first { $0.name == "ollama" }?.models.filter { $0.need == .ready } ?? []
+    }
+
+    /// The downloads still running, for the list of models on this Mac.
+    var runningDownloads: [ModelDownload] { downloads.filter { !$0.finished } }
+
+    /// The last download that failed, if it is newer than any success of the same model.
+    var failedDownload: ModelDownload? { downloads.last { $0.error != nil } }
+
+    /// Downloads the model typed in the box (not switching to it).
+    func installCustom() {
+        let name = customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        customModel = ""
+        let id = name.hasPrefix("ollama:") ? name : "ollama:\(name)"
+        install(id)
+    }
+
+    /// Downloads a local model in the background and keeps the list up to date.
+    func install(_ id: String) {
+        message = nil
+        Task {
+            do {
+                try await client.downloadModel(id)
+                await watchDownload(id, switchWhenDone: false)
+            } catch {
+                message = Self.describe(error)
+            }
+        }
+    }
+
+    /// Removes a local model from this Mac. The one in use cannot be removed.
+    func remove(_ model: ModelChoice) {
+        guard removing == nil, model.id != currentModel else { return }
+        removing = model.id
+        message = nil
+        Task {
+            do {
+                try await client.deleteModel(model.id)
+                message = "Removed \(model.shortName)."
+            } catch {
+                message = Self.describe(error)
+            }
+            if let overview = try? await client.modelOverview() {
+                providers = overview.providers
+                downloads = overview.downloads
+            }
+            removing = nil
+        }
+    }
+
     /// The download of the model that needs setting up, if one is under way or has failed.
     var activeDownload: ModelDownload? {
         guard let model = needsSetup?.id else { return nil }
@@ -253,13 +311,13 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    private func watchDownload(_ model: String) async {
+    private func watchDownload(_ model: String, switchWhenDone: Bool = true) async {
         while !Task.isCancelled {
             if let overview = try? await client.modelOverview() {
                 providers = overview.providers
                 downloads = overview.downloads
                 if let download = downloads.last(where: { $0.model == model }), download.finished {
-                    if download.error == nil { choose(model) }
+                    if download.error == nil, switchWhenDone { choose(model) }
                     return
                 }
             }

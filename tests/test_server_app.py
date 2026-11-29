@@ -956,3 +956,51 @@ class TestTasks:
         client, _, _ = build()
         assert client.get("/v1/tasks").status_code == 401
         assert client.post("/v1/tasks", json={"kind": "x", "request": "y"}).status_code == 401
+
+
+class TestDeleteModel:
+    def build_with_setup(self, agents, tmp_path, models):
+        import httpx
+
+        from sia.server.setup import KeyStore, ModelSetup
+
+        removed: list[str] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            if request.method == "DELETE":
+                name = json.loads(request.read())["model"]
+                if name in models:
+                    removed.append(name)
+                    return httpx.Response(200)
+                return httpx.Response(404)
+            return httpx.Response(200, json={"models": [{"name": m} for m in models]})
+
+        setup = ModelSetup(
+            KeyStore(tmp_path / "k"),
+            "http://ollama.test",
+            httpx.Client(transport=httpx.MockTransport(answer)),
+        )
+        service = ChatService(SiaConfig(), agent_factory=agents)
+        service.start()
+        client = TestClient(
+            SiaServer(service, TOKEN, ServerSettings(port=PORT), None, setup).app, base_url=BASE
+        )
+        client.__enter__()
+        return client, removed
+
+    def test_removes_a_model_that_is_not_in_use(self, agents, tmp_path):
+        client, removed = self.build_with_setup(agents, tmp_path, ["gemma3:4b"])
+        reply = client.post("/v1/models/delete", json={"model": "ollama:gemma3:4b"}, headers=AUTH)
+        assert reply.status_code == 200 and removed == ["gemma3:4b"]
+
+    def test_refuses_the_model_in_use(self, agents, tmp_path):
+        client, removed = self.build_with_setup(agents, tmp_path, ["qwen3:8b"])
+        current = SiaConfig().model
+        reply = client.post("/v1/models/delete", json={"model": current}, headers=AUTH)
+        assert reply.status_code == 409 and removed == []
+
+    def test_unknown_and_cloud_models(self, agents, tmp_path):
+        client, _ = self.build_with_setup(agents, tmp_path, [])
+        gone = client.post("/v1/models/delete", json={"model": "ollama:nope"}, headers=AUTH)
+        cloud = client.post("/v1/models/delete", json={"model": "openai:gpt-4o"}, headers=AUTH)
+        assert (gone.status_code, cloud.status_code) == (404, 422)

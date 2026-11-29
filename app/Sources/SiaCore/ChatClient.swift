@@ -70,6 +70,11 @@ public final class ChatClient: @unchecked Sendable {
         _ = try await send(path: "/v1/models/download", method: "POST", body: ["model": model])
     }
 
+    /// Removes a downloaded local model from this Mac. The server refuses the model in use.
+    public func deleteModel(_ model: String) async throws {
+        _ = try await send(path: "/v1/models/delete", method: "POST", body: ["model": model], timeout: 60)
+    }
+
     /// Saves the API key of a cloud provider (`anthropic`, `openai`, `google_genai`).
     public func saveKey(provider: String, key: String) async throws {
         _ = try await send(path: "/v1/keys/\(provider)", method: "PUT", body: ["key": key])

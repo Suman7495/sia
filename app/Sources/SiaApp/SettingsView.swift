@@ -100,6 +100,59 @@ struct SettingsView: View {
                 }
             }
         }
+        if !settings.providers.isEmpty { localModels }
+    }
+
+    /// The models on this Mac: remove one, or install another from Ollama's library.
+    @ViewBuilder private var localModels: some View {
+        Card(title: "Models on this Mac", note: "Local models run without internet. Each takes several gigabytes of disk. The one in use cannot be removed.") {
+            if settings.localModels.isEmpty {
+                Line(title: "No local model", detail: "Install one below, or choose a cloud model above.", divider: true) { EmptyView() }
+            }
+            ForEach(settings.localModels) { model in
+                let inUse = model.id == settings.currentModel
+                Line(title: model.shortName, detail: inUse ? "In use" : model.description, divider: true) {
+                    if settings.removing == model.id {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Remove\u{2026}", role: .destructive) { confirmRemove(model) }
+                            .disabled(inUse || settings.removing != nil)
+                    }
+                }
+            }
+            ForEach(settings.runningDownloads, id: \.model) { download in
+                HStack(spacing: 8) {
+                    if let fraction = download.fraction { ProgressView(value: fraction) } else { ProgressView().controlSize(.small) }
+                    Text("Downloading \(download.model.replacingOccurrences(of: "ollama:", with: ""))\u{2026}").font(.caption)
+                }
+                .padding(16)
+            }
+            Line(title: "Install another model", detail: "A name from ollama.com/library, like gemma3:4b or llama3.2:3b.", divider: false) {
+                HStack {
+                    TextField("", text: $settings.customModel, prompt: Text("gemma3:4b"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 180)
+                        .onSubmit(settings.installCustom)
+                    Button("Install", action: settings.installCustom)
+                        .disabled(settings.customModel.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            if let error = settings.failedDownload?.error, settings.runningDownloads.isEmpty {
+                Text(error).font(.caption).foregroundStyle(.orange).padding(16)
+            }
+        }
+    }
+
+    private func confirmRemove(_ model: ModelChoice) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Remove \(model.shortName)?"
+        alert.informativeText = "It is deleted from this Mac. You can download it again later."
+        alert.addButton(withTitle: "Remove").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { settings.remove(model) }
     }
 
     // MARK: - Context and writing
@@ -180,7 +233,7 @@ struct SettingsView: View {
             }
         }
         Card(title: "Uninstall") {
-            Line(title: "Uninstall Sia", detail: "Removes the app, the background server and the sia command. Ollama and its models are left alone.", divider: false) {
+            Line(title: "Uninstall Sia", detail: "Removes the app, the background server and the sia command, and the Ollama and model that Sia installed. An Ollama you had before is left alone.", divider: false) {
                 Button("Uninstall\u{2026}", role: .destructive, action: confirmUninstall).disabled(settings.isUninstalling)
             }
         }
@@ -277,8 +330,9 @@ struct SettingsView: View {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Uninstall Sia?"
-        alert.informativeText = "This removes the app, the background server and the sia command. "
-            + "Ollama, its models and the logs are left alone."
+        alert.informativeText = "This removes the app, the background server and the sia command, "
+            + "and the Ollama and model that Sia installed (an Ollama you had before is left alone). "
+            + "Your memory and logs are kept."
         alert.addButton(withTitle: "Uninstall").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         NSApplication.shared.activate(ignoringOtherApps: true)

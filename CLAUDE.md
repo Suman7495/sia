@@ -220,6 +220,10 @@ an Update clicked in it once pointed the real server's job at `/tmp/sia-dev` and
 `~/Applications`) may update or uninstall; a build from the project folder says so instead. To repair a job that has
 dev settings in it: `plutil -remove EnvironmentVariables ~/Library/LaunchAgents/ai.telekinesis.sia.server.plist`, then
 `launchctl bootstrap gui/$(id -u) <that plist>`.
+**What Sia installed is what `sia uninstall` removes** (`installer/record.py`, `InstallRecord`, `install.json` in the data folder): setup records that *it* installed Ollama (and
+how: `brew` or `download`) and which models *it* downloaded. Uninstall deletes those models through Ollama's API, and, if Sia installed Ollama, quits and removes the app (Homebrew, the
+folder, or the Finder's Trash as a fallback) and the `ollama` link; Ollama's `~/.ollama` goes only if no other model is in it. An Ollama that was already on the Mac, and models the user
+pulled, are never touched (nothing recorded = nothing removed). Sia's memory, logs and settings stay. The Settings alert and `install.sh --uninstall` say so.
 Never run `sia setup`/`uninstall` against default paths while developing: they stop the
 running server and app. Use `SIA_DATA_DIR`, `SIA_APP_DIR`, `SIA_SERVER_PORT`.
 
@@ -517,6 +521,9 @@ Sections: Name, Model, Memory (a summary and an "Open memory" screen), Context, 
   `need` (`ready`, `download`, `key`, `ollama`). Picking one that is not ready shows what it needs: `POST /v1/models/download`
   (Ollama `/api/pull` in the background, progress in the same listing), `PUT /v1/keys/{provider}` (`KeyStore`: `keys.json`, `0600`,
   put in the environment at start, because launchd has none of the shell's variables), or "open Ollama". Then it switches.
+- **Models on this Mac** (General page, `ModelSetup.delete/start_download`, `POST /v1/models/delete`): the dashboard lists every model Ollama has (catalogue or not),
+  removes one after a confirmation (409 for the model in use or one still downloading) and installs any valid Ollama name typed in (`NAME_PATTERN`, not switched to automatically).
+  Downloads made there are added to `install.json` (so `sia uninstall` removes them) and removals are taken out of it.
 - **Apps with a token** (`McpPreset.token_env`: HubSpot `PRIVATE_APP_ACCESS_TOKEN`): `POST /v1/apps` takes `token`, refused if
   empty. Added with `allow_actions`: the token's own scopes are the limit, so the hint says to create it read-only. "Add another
   app" takes a pasted start command (`AppDraft.commandLine`); the name comes from the package.

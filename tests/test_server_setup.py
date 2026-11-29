@@ -72,3 +72,56 @@ def test_only_local_models_download(tmp_path: Path) -> None:
     setup = ModelSetup(KeyStore(tmp_path / "k"), "http://ollama.test", handler_with([]))
     with pytest.raises(ValueError):
         setup.start_download("openai:gpt-4o")
+
+
+def recording_client(models: list[str], seen: list[httpx.Request]) -> httpx.Client:
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "DELETE":
+            gone = request.read().decode()
+            return httpx.Response(200 if any(m in gone for m in models) else 404)
+        return httpx.Response(200, json={"models": [{"name": name} for name in models]})
+
+    return httpx.Client(transport=httpx.MockTransport(answer))
+
+
+def test_models_not_in_the_catalogue_are_listed(tmp_path: Path) -> None:
+    setup = ModelSetup(
+        KeyStore(tmp_path / "k"),
+        "http://ollama.test",
+        handler_with(["gemma3:4b", "mistral:latest"]),
+    )
+    assert need_of(setup, "ollama:gemma3:4b") == "ready"
+    ids = [m["id"] for p in setup.overview() for m in p["models"]]  # type: ignore[attr-defined]
+    assert ids.count("ollama:mistral") == 1
+    assert not any(str(i).endswith(":latest") for i in ids)
+
+
+@pytest.mark.parametrize("bad", ["", "anthropic:claude-opus-4-8", "a b", "-x", "x;rm", "a" * 101])
+def test_only_valid_local_names_download(tmp_path: Path, bad: str) -> None:
+    setup = ModelSetup(KeyStore(tmp_path / "k"), "http://ollama.test", handler_with([]))
+    with pytest.raises(ValueError):
+        setup.start_download(bad)
+
+
+def test_delete_removes_the_model_and_the_record(tmp_path: Path) -> None:
+    from sia.installer.record import InstallRecord
+
+    record = InstallRecord(tmp_path / "install.json")
+    record.pulled("gemma3:4b")
+    seen: list[httpx.Request] = []
+    setup = ModelSetup(
+        KeyStore(tmp_path / "k"),
+        "http://ollama.test",
+        recording_client(["gemma3:4b"], seen),
+        record,
+    )
+    assert setup.delete("ollama:gemma3:4b") is True
+    assert record.models == []
+    assert setup.delete("ollama:other") is False
+
+
+def test_delete_refuses_other_providers(tmp_path: Path) -> None:
+    setup = ModelSetup(KeyStore(tmp_path / "k"), "http://ollama.test", handler_with([]))
+    with pytest.raises(ValueError):
+        setup.delete("openai:gpt-4o")

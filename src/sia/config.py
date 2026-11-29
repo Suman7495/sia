@@ -141,6 +141,8 @@ class InstallerSettings:
         ollama_url: Address of the local Ollama server.
         ollama_download_url: Official macOS download of the Ollama app.
         ollama_app: Where the Ollama app lives.
+        ollama_cli: The ``ollama`` command the Ollama app links into place.
+        ollama_data: Where Ollama keeps its models. ``None`` means ``~/.ollama``.
         release_url: Where release files are published. ``{version}`` and ``{asset}``
             are filled in; the app is fetched by Sia's own version so the two always
             speak the same protocol.
@@ -156,6 +158,8 @@ class InstallerSettings:
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_download_url: str = "https://ollama.com/download/Ollama-darwin.zip"
     ollama_app: Path = Path("/Applications/Ollama.app")
+    ollama_cli: Path = Path("/usr/local/bin/ollama")
+    ollama_data: Path | None = None
     release_url: str = "https://github.com/Suman7495/sia/releases/download/v{version}/{asset}"
     app_asset: str = "Sia.app.zip"
     app_name: str = "Sia.app"

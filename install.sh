@@ -93,7 +93,7 @@ main() {
             run "$bin/sia" uninstall
         fi
         run uv tool uninstall sia || true
-        say "Sia is removed. Ollama and its models were left in place."
+        say "Sia is removed, with the Ollama and model it installed. An Ollama you had before Sia is left alone."
         return
     fi
 

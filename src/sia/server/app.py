@@ -26,6 +26,7 @@ from sia.agent.models import ModelCatalog
 from sia.agent.screen import ScreenContext
 from sia.agent.writer import WriteRequest
 from sia.config import ServerSettings, SiaConfig
+from sia.installer.record import InstallRecord
 from sia.mcp import McpConfigFile, McpHub, McpPresets, McpServerConfig
 from sia.memory import PersonalMemory
 from sia.server.files import NameStore, ServerInfo, ServerInfoFile, ServerPaths, TokenStore
@@ -260,7 +261,8 @@ class SiaServer:
         )
         keys = KeyStore(paths.keys_file)
         keys.apply()
-        setup = ModelSetup(keys, config.installer.ollama_url)
+        record = InstallRecord(paths.directory / "install.json")
+        setup = ModelSetup(keys, config.installer.ollama_url, record=record)
         server = cls(service, token, config.server, ServerInfoFile(paths.info_file), setup)
         logger.info("serving on http://%s:%d", config.server.HOST, config.server.port)
         uvicorn_config = uvicorn.Config(
@@ -324,6 +326,9 @@ class SiaServer:
         self._app.add_api_route("/v1/models", self.models, methods=["GET"], dependencies=protected)
         self._app.add_api_route(
             "/v1/models/download", self.download_model, methods=["POST"], dependencies=protected
+        )
+        self._app.add_api_route(
+            "/v1/models/delete", self.delete_model, methods=["POST"], dependencies=protected
         )
         self._app.add_api_route(
             "/v1/keys/{provider}", self.save_key, methods=["PUT"], dependencies=protected
@@ -461,6 +466,38 @@ class SiaServer:
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         return {"model": download.model, "fraction": download.fraction}
+
+    async def delete_model(self, body: DownloadRequest) -> dict[str, bool]:
+        """Remove a downloaded local model from this Mac.
+
+        Raises:
+            HTTPException: 422 if it is not a local model, 409 if it is the model in use or is
+                being downloaded, 404 if Ollama does not have it, 502 if Ollama cannot be reached,
+                501 if model management is off.
+        """
+        if self._setup is None:
+            raise HTTPException(status_code=501, detail="models cannot be removed here")
+        setup = self._setup
+        name = setup.local_name(body.model)
+        if not name:
+            raise HTTPException(status_code=422, detail="only local models can be removed")
+        if name.removesuffix(":latest") == setup.local_name(self._service.model).removesuffix(
+            ":latest"
+        ):
+            raise HTTPException(
+                status_code=409, detail="That model is in use. Switch to another one first."
+            )
+        if setup.is_downloading(name):
+            raise HTTPException(status_code=409, detail="That model is still downloading.")
+        try:
+            removed = await asyncio.to_thread(setup.delete, name)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        if not removed:
+            raise HTTPException(status_code=404, detail="Ollama does not have that model.")
+        return {"removed": True}
 
     async def save_key(self, provider: str, body: KeyRequest) -> dict[str, bool]:
         """Save the API key of a cloud provider.

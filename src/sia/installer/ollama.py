@@ -69,8 +69,11 @@ class OllamaSetup:
             return False
         return response.status_code == httpx.codes.OK
 
-    def install(self) -> None:
+    def install(self) -> str:
         """Install Ollama: with Homebrew if there is one, otherwise from the official download.
+
+        Returns:
+            How it was installed: ``brew`` or ``download`` (what uninstalling needs to know).
 
         Raises:
             SetupError: If it cannot be installed here, or the install fails.
@@ -81,7 +84,7 @@ class OllamaSetup:
             shutil.which("brew")
             and self._runner.run(["brew", "install", "--cask", "ollama"]).succeeded
         ):
-            return
+            return "brew"
         self._reporter.note("Downloading Ollama from ollama.com")
         destination = self._settings.ollama_app.parent
         with tempfile.TemporaryDirectory() as scratch:
@@ -90,6 +93,7 @@ class OllamaSetup:
             result = self._runner.run(["ditto", "-xk", str(archive), str(destination)])
         if not result.succeeded:
             raise SetupError(f"Could not unpack Ollama into {destination}: {result.stderr.strip()}")
+        return "download"
 
     def ensure_running(self) -> None:
         """Start Ollama if it is not running, and wait until it answers.
@@ -160,3 +164,73 @@ class OllamaSetup:
         total, completed = status.get("total"), status.get("completed", 0)
         if total:
             self._reporter.progress(label, completed / total)
+
+    # --- taking away what Sia added -------------------------------------------------------
+
+    def model_names(self) -> list[str]:
+        """The models Ollama has, or an empty list if it cannot be asked."""
+        try:
+            response = self._client.get(f"{self._settings.ollama_url}/api/tags")
+            return [str(m.get("name")) for m in response.json().get("models", []) if m.get("name")]
+        except (httpx.HTTPError, ValueError):
+            return []
+
+    def delete_model(self, name: str) -> bool:
+        """Remove the downloaded model ``name``; say whether Ollama had it and removed it."""
+        try:
+            response = self._client.request(
+                "DELETE", f"{self._settings.ollama_url}/api/delete", json={"model": name}
+            )
+        except httpx.HTTPError:
+            return False
+        return response.status_code == httpx.codes.OK
+
+    def remove(self, via: str, keep_models: bool) -> list[str]:
+        """Quit Ollama and remove the app Sia installed; say what was removed.
+
+        Args:
+            via: How Sia installed it (``brew`` or ``download``).
+            keep_models: Leave Ollama's models folder (it holds models that are not Sia's).
+
+        Raises:
+            SetupError: If the app could not be removed (it says what to do by hand).
+        """
+        removed: list[str] = []
+        self._quit()
+        app = self._settings.ollama_app
+        if via == "brew" and self._runner.run(["brew", "uninstall", "--cask", "ollama"]).succeeded:
+            removed.append("the Ollama app (Homebrew)")
+        elif app.exists():
+            self._remove_app(app)
+            removed.append("the Ollama app")
+        cli = self._settings.ollama_cli
+        if cli.is_symlink() and not cli.exists():  # its target went with the app
+            try:
+                cli.unlink()
+                removed.append("the ollama command")
+            except OSError:
+                pass  # owned by root: harmless as a dangling link, and removing it needs a password
+        data = self._settings.ollama_data or Path.home() / ".ollama"
+        if not keep_models and data.exists():
+            shutil.rmtree(data, ignore_errors=True)
+            removed.append(f"Ollama's data folder ({data})")
+        return removed
+
+    def _quit(self) -> None:
+        """Ask the Ollama app to quit, and wait until its server stops answering."""
+        self._runner.run(["osascript", "-e", 'tell application "Ollama" to quit'])
+        deadline = self._clock() + self._settings.wait_seconds
+        while self.is_running() and self._clock() < deadline:
+            self._sleep(self.POLL_SECONDS)
+
+    def _remove_app(self, app: Path) -> None:
+        try:
+            shutil.rmtree(app)
+        except OSError:
+            # Not ours to delete without a password (the app was put there by an installer):
+            # the Finder moves it to the Trash and asks for one if it must.
+            result = self._runner.run(
+                ["osascript", "-e", f'tell application "Finder" to delete POSIX file "{app}"']
+            )
+            if not result.succeeded or app.exists():
+                raise SetupError(f"Could not remove {app}. Drag it to the Trash by hand.") from None

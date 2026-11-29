@@ -20,8 +20,10 @@ from sia.installer.download import Downloader
 from sia.installer.errors import AppNotPublished, SetupError
 from sia.installer.macapp import AppInstaller
 from sia.installer.ollama import OllamaSetup
+from sia.installer.record import InstallRecord
 from sia.installer.reporter import Reporter
 from sia.installer.service import ServiceInstaller
+from sia.paths import DataLocation
 from sia.server.daemon import DaemonError, DaemonManager, DaemonStatus
 
 
@@ -31,8 +33,8 @@ class OllamaPort(Protocol):
     def is_installed(self) -> bool:
         """Say whether Ollama is on this machine."""
 
-    def install(self) -> None:
-        """Install Ollama."""
+    def install(self) -> str:
+        """Install Ollama; say how (``brew`` or ``download``)."""
 
     def ensure_running(self) -> None:
         """Start Ollama if needed and wait for it."""
@@ -42,6 +44,15 @@ class OllamaPort(Protocol):
 
     def pull(self, name: str) -> None:
         """Download a model."""
+
+    def model_names(self) -> list[str]:
+        """The models Ollama has."""
+
+    def delete_model(self, name: str) -> bool:
+        """Remove a downloaded model; say whether it was there."""
+
+    def remove(self, via: str, keep_models: bool) -> list[str]:
+        """Quit and remove the Ollama app Sia installed; say what was removed."""
 
 
 class JobPort(Protocol):
@@ -128,6 +139,7 @@ class Installer:
         platform: str = sys.platform,
         sleep: Callable[[float], object] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        record: InstallRecord | None = None,
     ) -> None:
         """Create an installer from its parts. Use :meth:`create` for the real ones.
 
@@ -141,7 +153,9 @@ class Installer:
             platform: A ``sys.platform`` value. Login jobs and the app are macOS-only.
             sleep: Waits for a number of seconds. Replaced in tests.
             clock: Returns monotonic time in seconds. Replaced in tests.
+            record: What Sia installed itself (Ollama, models), kept for uninstalling.
         """
+        self._record = record or InstallRecord(None)
         self._config = config
         self._reporter = reporter
         self._ollama = ollama
@@ -176,6 +190,9 @@ class Installer:
                 reporter,
             ),
             DaemonManager(config),
+            record=InstallRecord(
+                (config.server.data_dir or DataLocation.default_dir()) / "install.json"
+            ),
         )
 
     def setup(self, options: SetupOptions) -> int:
@@ -198,9 +215,11 @@ class Installer:
         return 0
 
     def uninstall(self) -> int:
-        """Remove what setup added: the login jobs and the app.
+        """Remove what setup added: the login jobs, the app, and the Ollama Sia installed.
 
-        Ollama, the models, Sia's logs and the command itself are left alone.
+        Ollama and models are removed only if Sia put them there (the install record says so):
+        an Ollama that was already on the Mac, and models the user pulled themselves, stay. Sia's
+        logs, memory and settings and the command itself are left alone.
 
         Returns:
             The process exit status.
@@ -222,8 +241,42 @@ class Installer:
         self._reporter.ok(
             f"Removed {', '.join(removed)}" if removed else "There was nothing to remove"
         )
-        self._reporter.note("Left in place: Ollama and its models, Sia's logs and settings.")
+        if self._platform == "darwin":
+            self._remove_ollama()
+        self._reporter.note("Left in place: Sia's logs, memory and settings.")
         return 0
+
+    def _remove_ollama(self) -> None:
+        """Remove the models Sia downloaded and the Ollama it installed; leave anything else."""
+        via, models = self._record.ollama_via, self._record.models
+        if not via and not models:
+            if self._ollama.is_installed():
+                self._reporter.note("Ollama was on this Mac before Sia, so it is left in place.")
+            return
+        if via and not self._ollama.is_installed() and not models:
+            self._record.clear()
+            self._reporter.note("The Ollama that Sia installed is already gone.")
+            return
+        self._reporter.step("Removing the local model Sia installed")
+        removed: list[str] = []
+        try:
+            if models or via:
+                self._ollama.ensure_running()
+            for name in models:
+                if self._ollama.delete_model(name):
+                    removed.append(f"the model {name}")
+            if via:
+                others = [m for m in self._ollama.model_names() if m not in models]
+                removed += self._ollama.remove(via, keep_models=bool(others))
+                if others:
+                    self._reporter.note(
+                        f"{len(others)} other model(s) that are not Sia's stay in Ollama's folder."
+                    )
+        except SetupError as error:
+            self._reporter.warn(str(error))
+            return
+        self._record.clear()
+        self._reporter.ok(f"Removed {', '.join(removed)}" if removed else "Nothing to remove")
 
     # --- steps ----------------------------------------------------------------
 
@@ -233,7 +286,7 @@ class Installer:
             self._reporter.ok("Ollama is installed")
         else:
             self._reporter.note("Ollama is not installed; installing it")
-            self._ollama.install()
+            self._record.installed_ollama(self._ollama.install())  # so uninstalling removes it
             self._reporter.ok("Installed Ollama")
         self._ollama.ensure_running()
         self._reporter.ok("Ollama is running")
@@ -251,6 +304,7 @@ class Installer:
             return
         self._reporter.note("This is a large download and can take several minutes.")
         self._ollama.pull(name)
+        self._record.pulled(name)
         self._reporter.ok(f"Downloaded {name}")
 
     def _start_server(self) -> None:

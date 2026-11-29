@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import ClassVar
 import httpx
 
 from sia.agent.models import ModelCatalog
+from sia.installer.record import InstallRecord
 
 logger = logging.getLogger(__name__)
 
@@ -106,13 +108,22 @@ class Download:
 
 
 class ModelSetup:
-    """Tells which models are ready to use and downloads the local ones that are not."""
+    """Tells which models are ready, downloads local ones and removes the ones not wanted."""
+
+    LATEST = ":latest"
+    # What Ollama accepts as a model name: ``name``, ``namespace/name``, with an optional ``:tag``.
+    NAME_PATTERN = re.compile(
+        r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*(:[A-Za-z0-9._-]+)?"
+    )
+    MAX_NAME_CHARS = 100
+    UNLISTED_NOTE = "Installed on this Mac"
 
     def __init__(
         self,
         keys: KeyStore,
         ollama_url: str,
         client: httpx.Client | None = None,
+        record: InstallRecord | None = None,
     ) -> None:
         """Create the helper.
 
@@ -120,7 +131,10 @@ class ModelSetup:
             keys: Where the cloud providers' keys are kept.
             ollama_url: Address of the local Ollama server.
             client: HTTP client for Ollama. Replaced in tests.
+            record: What Sia installed, so uninstalling Sia also removes models downloaded here
+                and forgets the ones removed here.
         """
+        self._record = record
         self._keys = keys
         self._url = ollama_url.rstrip("/")
         self._client = client or httpx.Client(timeout=httpx.Timeout(5.0, read=None))
@@ -153,6 +167,17 @@ class ModelSetup:
         for provider, models in ModelCatalog.MODELS.items():
             local = provider == ModelCatalog.OLLAMA
             entries = []
+            if local and installed is not None:
+                listed = {self._strip(model_id.split(":", 1)[1]) for model_id in models}
+                extra = sorted(
+                    name
+                    for name in installed
+                    if not name.endswith(self.LATEST) and self._strip(name) not in listed
+                )
+                models = {
+                    **models,
+                    **{f"{ModelCatalog.OLLAMA}:{name}": self.UNLISTED_NOTE for name in extra},
+                }
             for model_id, description in models.items():
                 if local:
                     name = model_id.split(":", 1)[1]
@@ -175,8 +200,10 @@ class ModelSetup:
         Raises:
             ValueError: If ``model`` is not an Ollama model.
         """
-        if ModelCatalog.provider_of(model) != ModelCatalog.OLLAMA:
-            raise ValueError("only local (Ollama) models are downloaded")
+        name = self.local_name(model)
+        if not name or len(name) > self.MAX_NAME_CHARS or not self.NAME_PATTERN.fullmatch(name):
+            raise ValueError("only local (Ollama) models are downloaded, by a name like qwen3:8b")
+        model = f"{ModelCatalog.OLLAMA}:{name}"
         with self._lock:
             current = self._downloads.get(model)
             if current is not None and not current.finished:
@@ -187,6 +214,52 @@ class ModelSetup:
             target=self._pull, args=(download,), name="sia-model-download", daemon=True
         ).start()
         return download
+
+    def is_downloading(self, model: str) -> bool:
+        """Whether ``model`` is being downloaded right now."""
+        with self._lock:
+            current = self._downloads.get(f"{ModelCatalog.OLLAMA}:{self.local_name(model)}")
+            return current is not None and not current.finished
+
+    def delete(self, model: str) -> bool:
+        """Remove a downloaded local model from this Mac.
+
+        Returns:
+            Whether Ollama had the model and removed it.
+
+        Raises:
+            ValueError: If ``model`` is not a local model name.
+            RuntimeError: If Ollama cannot be reached.
+        """
+        name = self.local_name(model)
+        if not name or not self.NAME_PATTERN.fullmatch(name):
+            raise ValueError("only local (Ollama) models can be removed")
+        try:
+            response = self._client.request(
+                "DELETE", f"{self._url}/api/delete", json={"model": name}, timeout=30.0
+            )
+        except httpx.HTTPError as error:
+            raise RuntimeError(
+                "Ollama is not running. Open the Ollama app, then try again."
+            ) from error
+        removed = response.status_code == httpx.codes.OK
+        if removed and self._record is not None:
+            self._record.removed(name)
+        return removed
+
+    @classmethod
+    def local_name(cls, model: str) -> str:
+        """The Ollama name in ``ollama:name``; also a bare name; empty for another provider."""
+        provider, separator, rest = model.partition(":")
+        if separator and provider == ModelCatalog.OLLAMA:
+            return rest.strip()
+        if separator and provider in ModelCatalog.MODELS:
+            return ""
+        return model.strip()
+
+    @classmethod
+    def _strip(cls, name: str) -> str:
+        return name.removesuffix(cls.LATEST)
 
     def downloads(self) -> list[Download]:
         """The downloads started since the server began, newest state."""
@@ -218,4 +291,6 @@ class ModelSetup:
             )
         else:
             download.fraction = 1.0
+            if self._record is not None:
+                self._record.pulled(name)
         download.finished = True

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sia"
-version = "0.1.6"
+version = "0.1.7"
 description = "Sia is your personal AI assistant"
 readme = "README.md"
 requires-python = ">=3.11"

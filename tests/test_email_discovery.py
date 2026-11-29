@@ -212,3 +212,13 @@ class TestMxHosts:
         data = header + question + mx(20, second) + mx(10, first)
         assert MailDomains.mx_hosts(data, b"ab") == ["mx1.alpha.de", "mx2.alpha.de"]
         assert MailDomains.mx_hosts(b"short", b"ab") is None
+
+
+def test_the_checker_never_asks_dns_for_this_computers_name(monkeypatch):
+    import socket
+
+    def refuse(*_args):
+        raise AssertionError("getfqdn asks DNS and can stall for a minute")
+
+    monkeypatch.setattr(socket, "getfqdn", refuse)
+    assert smtp()._helo

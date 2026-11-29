@@ -16,6 +16,7 @@ jobs:
   check:
     name: Lint, type-check and test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +35,7 @@ jobs:
   lockfile:
     name: requirements.lock matches pyproject.toml
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -48,6 +50,7 @@ jobs:
   app:
     name: macOS app tests
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: make app-test

@@ -1,5 +1,7 @@
 """Shared test setup: tests never reach the network."""
 
+import socket
+
 import httpx
 import pytest
 
@@ -34,3 +36,12 @@ def no_real_http(monkeypatch):
         return original(self, request)
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", guarded)
+
+
+@pytest.fixture(autouse=True)
+def no_hostname_lookup(monkeypatch):
+    """``socket.getfqdn`` asks DNS about this computer's name, which took 45 to 60 s on a macOS
+    CI runner each time it was called (by ``smtplib``, ``http.server`` and others). A test never
+    needs the real answer.
+    """
+    monkeypatch.setattr(socket, "getfqdn", lambda name="": name or "localhost")

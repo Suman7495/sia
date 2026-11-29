@@ -297,7 +297,8 @@ class SmtpChecker:
         self._timeout = timeout
         self._pause = pause
         self._sender = sender
-        self._helo = helo or socket.getfqdn()
+        # gethostname is a system call; getfqdn asks DNS and stalled for a minute on some networks.
+        self._helo = helo or socket.gethostname()
         self._missing = re.compile(missing, re.IGNORECASE)
         self._connect = connect or smtplib.SMTP
         self._sleep = sleep

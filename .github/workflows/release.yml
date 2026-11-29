@@ -34,6 +34,7 @@ jobs:
   plan:
     name: Decide whether and what to release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       release: ${{ steps.decide.outputs.release }}
       version: ${{ steps.decide.outputs.version }}
@@ -74,6 +75,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.release == 'true'
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -113,6 +115,7 @@ jobs:
     # Also after a merge that was not released (docs only), and not after a failed release.
     if: always() && needs.plan.result == 'success' && (needs.app.result == 'success' || needs.app.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:

@@ -98,6 +98,11 @@ class OllamaSetup:
     def ensure_running(self) -> None:
         """Start Ollama if it is not running, and wait until it answers.
 
+        The app is opened first. A freshly installed app can sit waiting for a click (macOS asks
+        whether to open an app from the internet, and Ollama has a first-run screen), and nobody
+        is there during setup, so if it has not come up in ``ollama_app_seconds`` the server
+        inside the app is started directly.
+
         Raises:
             SetupError: If it cannot be started here, or does not come up in time.
         """
@@ -107,15 +112,40 @@ class OllamaSetup:
             raise SetupError(
                 "Ollama is not running. Start it with 'ollama serve', then run 'sia setup' again."
             )
+        self._trust_the_app()
         self._runner.run(["open", "-a", "Ollama"])
-        deadline = self._clock() + self._settings.wait_seconds
+        if self._wait_until_running(self._settings.ollama_app_seconds):
+            return
+        binary = self._settings.ollama_app / self._settings.ollama_binary
+        if binary.exists():
+            self._reporter.note("The Ollama app is not answering yet; starting its server directly")
+            self._runner.start([str(binary), "serve"])
+        if self._wait_until_running(self._settings.wait_seconds):
+            return
+        raise SetupError(
+            "Ollama did not start. Open the Ollama app once (macOS may ask you to confirm it), "
+            "then run 'sia setup' again."
+        )
+
+    def _wait_until_running(self, seconds: float) -> bool:
+        deadline = self._clock() + seconds
         while self._clock() < deadline:
             if self.is_running():
-                return
+                return True
             self._sleep(self.POLL_SECONDS)
-        raise SetupError(
-            "Ollama did not start. Open the Ollama app once, then run 'sia setup' again."
-        )
+        return self.is_running()
+
+    def _trust_the_app(self) -> None:
+        """Remove the "downloaded from the internet" flag, if macOS itself accepts the app.
+
+        Homebrew keeps the flag, and the first open then waits for a click. ``spctl`` says
+        whether the app is a notarized, correctly signed one; only then is the flag removed.
+        """
+        app = self._settings.ollama_app
+        if not app.exists():
+            return
+        if self._runner.run(["spctl", "--assess", "--type", "execute", str(app)]).succeeded:
+            self._runner.run(["xattr", "-dr", "com.apple.quarantine", str(app)])
 
     def has_model(self, name: str) -> bool:
         """Say whether ``name`` has already been downloaded.

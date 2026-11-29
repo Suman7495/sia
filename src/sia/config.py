@@ -153,6 +153,9 @@ class InstallerSettings:
         service_label: launchd label of the server's login job.
         login_label: launchd label of the job that opens the app at login.
         wait_seconds: How long to wait for Ollama or the server to come up.
+        ollama_app_seconds: How long the Ollama app gets to start its server by itself before
+            setup starts the server inside the app directly (the app may wait for a click).
+        ollama_binary: The program inside the Ollama app that runs its server.
     """
 
     ollama_url: str = "http://127.0.0.1:11434"
@@ -168,6 +171,8 @@ class InstallerSettings:
     service_label: str = "ai.telekinesis.sia.server"
     login_label: str = "ai.telekinesis.sia.app"
     wait_seconds: float = 90.0
+    ollama_app_seconds: float = 20.0
+    ollama_binary: str = "Contents/Resources/ollama"
 
     def __post_init__(self) -> None:
         """Check that the release address can name a version and a file.

@@ -55,6 +55,7 @@ struct CompanyPage: View {
                         .font(.body)
                         .scrollContentBackground(.hidden)
                         .frame(minHeight: 70)
+                        .padding(.leading, -5)
                 } else {
                     TextField("", text: $fields[index].value).textFieldStyle(.plain)
                 }

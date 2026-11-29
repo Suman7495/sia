@@ -37,7 +37,8 @@ class FollowUpJob(Job):
         plan = plan if isinstance(plan, dict) else {}
         who = str(plan.get("who") or "").strip()
         days = plan.get("days")
-        days = days if isinstance(days, int) and days > 0 else settings.followup_days
+        named = re.search(settings.followup_period_pattern, request, re.IGNORECASE)
+        days = days if named and isinstance(days, int) and days > 0 else settings.followup_days
         direction = self._direction(ctx, request, plan)
 
         mailbox = Mailbox(ctx)
@@ -158,7 +159,11 @@ class FollowUpJob(Job):
             if message.conversation and message.conversation in seen:
                 continue
             seen.add(message.conversation)
-            if message.address.lower() in mine or mailbox.automated(message.address):
+            if (
+                message.address.lower() in mine
+                or mailbox.automated(message.address)
+                or mailbox.automatic_subject(message.subject)
+            ):
                 continue
             if message.conversation and last_answer.get(message.conversation, "") > message.when:
                 continue  # the user wrote back after it

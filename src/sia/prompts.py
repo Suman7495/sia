@@ -369,9 +369,13 @@ class JobPrompts:
         "the numbers, and [] if none."
     )
     judge_needs_reply: str = (
-        "These are messages the user received. Which ones are from a real person and need a "
-        "personal reply from the user (not newsletters, notifications, receipts or automatic "
-        "mail)? Only about: {who}. Reply with a JSON list of the numbers, and [] if none."
+        "These are messages the user received. Which ones are from a real person writing to the "
+        "user personally (a customer, partner, investor, colleague, applicant, candidate), who "
+        "asks something or waits for an answer? Leave out newsletters, notifications, receipts, "
+        "calendar answers, automatic mail, mass promotions, and strangers who are selling "
+        "something to the user (services, products, reviews, leads, data, merchandise, "
+        "partnerships). A candidate or applicant writing to the user is included. "
+        "Only about: {who}. Reply with a JSON list of the numbers, and [] if none."
     )
     waiting_sent: str = "people have not answered you"
     waiting_received: str = "messages are waiting for your reply"

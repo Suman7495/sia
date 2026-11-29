@@ -954,6 +954,19 @@ class TestRepliesToMailTheUserHasNotAnswered:
         assert "max@partner.com" in listed
         assert "zoe@client.com" not in listed and "kim@news.org" not in listed
 
+    def test_calendar_answers_and_out_of_office_mail_get_no_reply(self, tmp_path):
+        rig, hub = self.rig(tmp_path)
+        hub.answers["list-mail-messages"]["value"] += [
+            inbox_message("ann@partner.com", "Accepted: Kickoff", "a1", "2026-11-15T10:00:00Z"),
+            inbox_message(
+                "bo@partner.com", "AW: Automatische Antwort", "b1", "2026-11-15T10:00:00Z"
+            ),
+        ]
+        rig.run("followups", self.REQUEST, (False,))
+        listed = rig.model.asked("These are messages the user received")[0]
+        assert "ann@partner.com" not in listed and "bo@partner.com" not in listed
+        assert "max@partner.com" in listed
+
     def test_the_wording_decides_the_direction_when_it_is_clear(self, tmp_path):
         rig, _hub = self.rig(tmp_path)
         rig.model.rules[0] = (PROMPTS.plan_followups[:40], '{"direction": "received_unanswered"}')

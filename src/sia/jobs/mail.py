@@ -58,6 +58,7 @@ class Mailbox:
         self._drafts = ctx.app_with(settings.mail_draft_tool)
         self._made: set[tuple[str, str]] = set()
         self._automated = re.compile(settings.automated_senders, re.IGNORECASE)
+        self._automatic_subject = re.compile(settings.automated_subjects, re.IGNORECASE)
 
     @property
     def can_draft(self) -> bool:
@@ -67,6 +68,10 @@ class Mailbox:
     def automated(self, address: str) -> bool:
         """Whether ``address`` belongs to a machine (no-reply, notifications, bulk mailers)."""
         return bool(self._automated.search(address))
+
+    def automatic_subject(self, subject: str) -> bool:
+        """Whether ``subject`` is an automatic answer (a calendar reply, out of office)."""
+        return bool(self._automatic_subject.search(subject))
 
     def sent(self, days: int) -> list[Message]:
         """What the user sent in the last ``days`` days, newest first."""

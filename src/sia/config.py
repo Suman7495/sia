@@ -1413,11 +1413,15 @@ class JobSettings:
         notion_pages: Most pages looked at when a data room is made from the notes app.
         mail_scan: Most messages read from a folder.
         followup_days: How far back "contacted" reaches when the request gives no period.
+        followup_period_pattern: How a request names a period ("last 2 weeks", "yesterday"). The
+            model's own number of days counts only when the request names one: it once made up 7.
         mail_unread_pattern: Words in a request that limit it to mail the user has not opened yet
             ("draft replies to my unread emails").
         followup_sent_words: Pattern for requests about mail the user sent that got no answer
             ("investors I wrote to who did not reply"); anything else about mail the user has
             not answered means mail they received.
+        automated_subjects: Pattern for subjects of automatic mail (calendar answers such as
+            "Accepted: ...", out-of-office replies, delivery failures): never replied to.
         automated_senders: Pattern for addresses of machines (no-reply, notifications, bulk
             mailers): never followed up and never replied to.
         max_followups: Most drafts one task makes.
@@ -1532,11 +1536,21 @@ class JobSettings:
     notion_pages: int = 60
     mail_scan: int = 200
     followup_days: int = 42
+    followup_period_pattern: str = (
+        r"\b(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|last|past|this)\s+"
+        r"(?:days?|weeks?|months?|tage?n?|wochen?|monate?n?)\b|\b(?:today|yesterday|heute|gestern)\b"
+    )
     mail_unread_pattern: str = r"\b(?:unread|not (?:yet )?read|ungelesen\w*)\b"
     followup_sent_words: str = (
         r"\b(?:contacted|wrote to|written to|sent to|emailed|e-mailed|reached out|outreach|"
         r"pitched|we wrote|i wrote|we sent|i sent|who (?:have not|haven'?t|did not|didn'?t|"
         r"has not|hasn'?t|never) (?:respond|reply|replied|answer))"
+    )
+    automated_subjects: str = (
+        r"^\s*(?:(?:re|fw|fwd|aw|wg):\s*)*(?:accepted|declined|tentatively accepted|tentative|"
+        r"canceled|cancelled|updated invitation|invitation|automatic reply|auto-?reply|"
+        r"out of office|undeliverable|delivery status|read:|zugesagt|abgelehnt|abgesagt|"
+        r"vorl\u00e4ufig|automatische antwort|abwesenheit)\b"
     )
     automated_senders: str = (
         r"(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|notifications?|mailer[-_.]?daemon|postmaster|"
@@ -1544,7 +1558,7 @@ class JobSettings:
         r"@(?:[\w-]+\.)*(?:mailchimp|sendgrid|amazonses|mailgun|sparkpost|hubspotemail|"
         r"mandrillapp|constantcontact|substack|linkedin|facebookmail|calendly|zoom)\.)"
     )
-    max_followups: int = 60
+    max_followups: int = 25
     followup_batch: int = 15
     dataroom_suffixes: tuple[str, ...] = (".txt", ".md", ".pdf", ".csv", ".json")
     dataroom_files: int = 1500

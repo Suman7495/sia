@@ -693,6 +693,8 @@ class ChatService:
             raise
         else:
             self._mcp, self._agent = hub, candidate
+            if self._jobs is not None:
+                self._jobs.use_hub(hub if hub.servers else None)
             self._state = ServiceState.READY
         finally:
             self._apps_reloading = False
@@ -715,6 +717,8 @@ class ChatService:
                 "hidden": [{"tool": tool, "reason": reason} for tool, reason in status.hidden],
                 "sign_in": self._can_sign_in(status.name),
                 "needs_sign_in": status.needs_sign_in,
+                "for_tasks": status.for_tasks,
+                "tool_count": len(self._mcp.tools(status.name)),
             }
             for status in self._mcp.status()
         ]
@@ -825,6 +829,23 @@ class ChatService:
             ],
         }
 
+    def company(self) -> dict[str, Any]:
+        """The company details, for the dashboard: ``enabled`` and each field with its text."""
+        if self._personal is None:
+            return {"enabled": False, "fields": []}
+        return {"enabled": True, "fields": self._personal.company.fields()}
+
+    def save_company(self, values: dict[str, str]) -> dict[str, Any]:
+        """Replace the company details with what the user typed, and return them as saved.
+
+        Raises:
+            ValueError: If memory is turned off, so there is nowhere to keep them.
+        """
+        if self._personal is None:
+            raise ValueError("memory is turned off, so the company cannot be kept")
+        self._personal.company.save(values)
+        return self.company()
+
     def memory_conversation(self, conversation_id: int) -> list[dict[str, Any]]:
         """Everything said in one stored conversation, for the dashboard to read."""
         if self._personal is None:
@@ -919,6 +940,7 @@ class ChatService:
                 helo=jobs.smtp_helo,
                 missing=jobs.smtp_missing_pattern,
             )
+        personal = self._personal
         services = JobServices(
             model=self._task_model,
             backend=backend if config.web.enabled else None,
@@ -939,6 +961,7 @@ class ChatService:
             patterns=PatternBook(
                 self._mcp_file.parent / "email_patterns.json" if self._mcp_file else None
             ),
+            company=(lambda: personal.company.block(config.prompts)) if personal else None,
             linkedin=ChromeLinkedIn(config.jobs.linkedin),
             linkedin_log=LinkedInLog(
                 self._mcp_file.parent / "linkedin_sent.json" if self._mcp_file else None
@@ -979,9 +1002,11 @@ class ChatService:
         """Stop a running task. Returns False if there is none with that number."""
         return self._jobs.stop(task) if self._jobs else False
 
-    def answer_approval(self, approval: int, allow: bool) -> bool:
+    def answer_approval(
+        self, approval: int, allow: bool, choice: int | None = None, text: str = ""
+    ) -> bool:
         """Record the user's answer to a task's question. False if no such question is open."""
-        return self._approvals.answer(approval, allow)
+        return self._approvals.answer(approval, allow, choice, text)
 
     def close(self) -> None:
         """Stop whatever the agent is doing, so the process can exit.

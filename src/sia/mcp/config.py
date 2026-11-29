@@ -29,6 +29,8 @@ class McpServerConfig:
         allow_actions: Offer tools that are not marked read-only. Off by default: nothing asks
             the user before a tool sends, deletes or changes something, so those are opt-in.
         enabled: Whether to connect at all.
+        tasks_only: The app is for background tasks (drafting mail, say), never for chat: none of
+            its tools go to the model's prompt, so it costs the chat nothing.
         url: The address of a remote app (``https://...``) instead of a program. It signs the
             user in through the browser (OAuth) once, from Settings.
     """
@@ -41,6 +43,7 @@ class McpServerConfig:
     allow_actions: bool = False
     enabled: bool = True
     url: str = ""
+    tasks_only: bool = False
 
 
 class McpConfigFile:
@@ -56,6 +59,8 @@ class McpConfigFile:
     """
 
     NAME: ClassVar[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9-]{1,30}$")
+    # Apps added before ``tasks_only`` existed, whose entry in the file does not say so.
+    TASKS_ONLY_APPS: ClassVar[frozenset[str]] = frozenset({"microsoft-365-drafts"})
 
     @classmethod
     def load(cls, path: Path) -> tuple[list[McpServerConfig], list[str]]:
@@ -119,6 +124,7 @@ class McpConfigFile:
             tools=None if tools is None else tuple(tools),
             allow_actions=entry.get("allow_actions") is True,
             enabled=entry.get("enabled") is not False,
+            tasks_only=entry.get("tasks_only") is True or name in McpConfigFile.TASKS_ONLY_APPS,
         )
 
     @staticmethod
@@ -160,6 +166,8 @@ class McpConfigFile:
                 entry["tools"] = list(server.tools)
             if server.allow_actions:
                 entry["allow_actions"] = True
+            if server.tasks_only:
+                entry["tasks_only"] = True
             if not server.enabled:
                 entry["enabled"] = False
             entries[server.name] = entry

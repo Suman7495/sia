@@ -100,6 +100,16 @@ public final class ChatClient: @unchecked Sendable {
         try await decoded(MemoryOverview.self, path: "/v1/memory")
     }
 
+    /// The details of the user's company, each with what is written in it.
+    public func company() async throws -> CompanyProfile {
+        try await decoded(CompanyProfile.self, path: "/v1/company")
+    }
+
+    /// Saves the company details (key to text) and returns them as the server kept them.
+    public func saveCompany(_ values: [String: String]) async throws -> CompanyProfile {
+        try await decoded(CompanyProfile.self, path: "/v1/company", method: "PUT", body: values)
+    }
+
     /// Everything said in one stored conversation.
     public func memoryConversation(_ id: Int) async throws -> [StoredLine] {
         struct Body: Decodable { let messages: [StoredLine] }
@@ -123,9 +133,10 @@ public final class ChatClient: @unchecked Sendable {
     }
 
     /// Says yes or no to a question a task asked.
-    public func answer(_ approval: Int, allow: Bool) async throws {
-        struct Body: Encodable { let allow: Bool }
-        _ = try await send(path: "/v1/approvals/\(approval)", method: "POST", body: Body(allow: allow))
+    public func answer(_ approval: Int, allow: Bool, choice: Int? = nil, text: String = "") async throws {
+        struct Body: Encodable { let allow: Bool; let choice: Int?; let text: String }
+        _ = try await send(
+            path: "/v1/approvals/\(approval)", method: "POST", body: Body(allow: allow, choice: choice, text: text))
     }
 
     /// The apps Sia is connected to, and the ready-made ones that can be added.

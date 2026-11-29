@@ -343,6 +343,27 @@ Long jobs that save hours (company lists, data rooms, follow-ups, meeting notes,
 - Tests: `tests/test_jobs.py` (kinds), `tests/test_jobs_robust.py` (failure injection, runner, emails, schema, Notion), `tests/jobs_helpers.py`
   (scripted model, fake search/pages/apps; `Rig` runs a task to its end and answers its questions).
 
+## Company profile, tasks and apps (what a live test showed)
+
+- **The company profile** (`memory/company.py`, `CompanyProfile`, `MemorySettings.company_fields`; `GET/PUT /v1/company`; dashboard page **Company**): website, product docs, YouTube, LinkedIn, X,
+  registration number, customers, description... typed once by the user (never picked up from a page or an email), kept in the `profile` table, **kept when memory is erased** (it is not a
+  remembered fact). `MemoryMiddleware` puts it in the system prompt before the facts (same text until edited, so the prompt cache holds), `InlineWriter._system` in the writer's prompt, and
+  `JobContext.ask` after the system text of every task request (`JobServices.company`), so drafts and notes are written for the company.
+- **Tasks saw no app connected after the server started** (`JobServices.hub` was the hub of start-up): `JobRunner.use_hub` is called whenever apps change. Symptom: "No mailbox is connected" with
+  Microsoft shown connected in Apps. A task that fails its early check writes **no log line**; look in `tasks.json`.
+- **Questions with places to choose** (`Approvals.choose`, `JobContext.choose`, `POST /v1/approvals/{id}` takes `choice` or `text`): the data room asks **where in Notion** (pages found by the
+  name in the request or by `notes_where_queries`, the top of the workspace, or a typed name that is searched), then builds inside that page (`Notion.create_page(parent=...)`, the `parent`
+  argument read from the tool's schema). The dashboard shows a button per option, a text field and "No, skip this".
+- **`tasks_only` apps** (`McpServerConfig.tasks_only`, the Outlook drafts preset; `ServerStatus.for_tasks`): none of their tools go into the chat prompt, and Apps shows them as connected and
+  used by tasks, not as "no tools". An app that chat has no room for (the 14,000-character budget is used up by Notion's tools) is shown as connected, usable by tasks.
+- **Logos** (`SiaCore/BrandLogos`, `SiaApp/LogoStore`): Brandfetch's logo API by domain (only the domain is sent), cached in `~/Library/Caches/ai.telekinesis.sia/logos`; needs a client ID
+  (`SIA_BRANDFETCH_CLIENT_ID`, the `brandfetchClientID` default or the `SiaBrandfetchClientID` Info.plist key); without one the drawn tile stays.
+- **The bar knows email and chat** (`SiaCore/Situation`, `Suggestions.forSituation`, `BarSuggestions.offered`): in a mail app or webmail it offers Summarize, Translate and Draft a reply (the first
+  two only when one email is open: `SituationDetector.showsOneEmail`); in Slack, Teams, WhatsApp, LinkedIn messaging and the like, Write a reply (written), Summarize, Translate. A field with a draft
+  or a selection still gets the editing buttons.
+- **Input Monitoring**: a tap created without the grant receives events only while Sia is in front (the hotkey then works only with the dashboard open). `tccutil reset ListenEvent
+  ai.telekinesis.sia.app` and a relaunch asks again. Uninstall does not reset permissions yet.
+
 ## Meeting recorder (Mac app)
 
 `MeetingRecorderModel` / `MeetingRecorder` (SiaApp) + `Transcript.swift` (SiaCore, tested): when the app in front is a call (`MeetingApps`: Teams, Zoom, Meet in a browser,

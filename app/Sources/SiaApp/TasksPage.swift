@@ -8,6 +8,7 @@ import SiaCore
 struct TasksPage: View {
     @ObservedObject var model: TasksModel
     @State private var starting: TaskKind?
+    @State private var typed: [Int: String] = [:]
     @State private var request = ""
     @State private var section: TaskSection = .sales
 
@@ -42,14 +43,57 @@ struct TasksPage: View {
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     }
                     .frame(maxHeight: 140)
-                    HStack {
-                        Button("Yes, do it") { model.answer(approval, allow: true) }.buttonStyle(.borderedProminent)
-                        Button("No") { model.answer(approval, allow: false) }
+                    if approval.options.isEmpty {
+                        HStack {
+                            Button("Yes, do it") { model.answer(approval, allow: true) }.buttonStyle(.borderedProminent)
+                            Button("No") { model.answer(approval, allow: false) }
+                        }
+                    } else {
+                        choices(approval)
                     }
                 }
                 .padding(14)
             }
         }
+    }
+
+    /// A question with places to choose from: a button for each, a field to type another, and No.
+    @ViewBuilder private func choices(_ approval: TaskApproval) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(approval.options.enumerated()), id: \.offset) { position, option in
+                Button { model.answer(approval, allow: true, choice: position) } label: {
+                    HStack {
+                        Image(systemName: position == 0 ? "house" : "doc.text")
+                        Text(option).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.bordered)
+            }
+            if approval.allowText {
+                HStack {
+                    TextField("Or type the name of a page", text: typedAnswer(approval))
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { sendTyped(approval) }
+                    Button("Search") { sendTyped(approval) }
+                        .disabled(typedAnswer(approval).wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            Button("No, skip this") { model.answer(approval, allow: false) }
+        }
+    }
+
+    private func typedAnswer(_ approval: TaskApproval) -> Binding<String> {
+        Binding(get: { typed[approval.id] ?? "" }, set: { typed[approval.id] = $0 })
+    }
+
+    private func sendTyped(_ approval: TaskApproval) {
+        let text = (typed[approval.id] ?? "").trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        typed[approval.id] = ""
+        model.answer(approval, allow: true, text: text)
     }
 
     // MARK: - Starting one

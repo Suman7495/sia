@@ -91,7 +91,7 @@ final class SettingsModel: ObservableObject {
     /// without this the list would not redraw when an app is added, removed or signed in to.
     private var appsChanges: AnyCancellable?
 
-    private let client: ChatClient
+    let client: ChatClient
     private let updater: Updater
     private let uninstaller: UpdateInstaller
     private let preferences: UpdatePreferences
@@ -205,7 +205,7 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    private static func describe(_ error: Error) -> String {
+    static func describe(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 

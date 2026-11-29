@@ -374,6 +374,7 @@ class InlineWriter:
                 )
             ]
             facts = prompts.write_facts.format(lines="\n".join(lines)) if lines else ""
+            facts = self._personal.company.block(prompts) + facts
             examples = self._personal.styles.recent(place, self._config.write.sample_count)
             if examples:
                 samples = prompts.write_samples.format(

@@ -63,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let page: DashboardPage =
                 switch name {
                 case "tasks": .tasks
+                case "company": .company
                 case "memory": .memory
                 case "apps": .apps
                 case "docs": .docs

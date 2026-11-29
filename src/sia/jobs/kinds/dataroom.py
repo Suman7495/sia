@@ -128,12 +128,14 @@ class DataRoomJob(Job):
         wants_notion = notes is not None or bool(self.NOTION_WORD.search(request))
         if wants_notion and notes_app:
             page = self._notion_page(ctx, checklist, docs, missing)
-            if ctx.approve(prompts.dataroom_notion_approve.format(app=notes_app), page[:2000]):
+            go, parent = self._where(ctx, notes_app, request, page)
+            if go:
                 ctx.isolated(
                     "Notion page",
-                    lambda: Notion(ctx, notes_app).create_page(settings.notes_title, page),
+                    lambda: Notion(ctx, notes_app).create_page(settings.notes_title, page, parent),
                 )
-                done.append(prompts.dataroom_notion_made.format(app=notes_app))
+                where = f" (inside {parent.title})" if parent else ""
+                done.append(prompts.dataroom_notion_made.format(app=notes_app, where=where))
         elif wants_notion:
             done.append(prompts.dataroom_no_notes_app)
         return JobResult(
@@ -143,6 +145,50 @@ class DataRoomJob(Job):
             + ctx.skipped_note(),
             made,
         )
+
+    # -- where the page is built ---------------------------------------------------------------
+
+    def _where(
+        self, ctx: JobContext, app: str, request: str, preview: str
+    ) -> tuple[bool, NotionPage | None]:
+        """Ask in which page of the notes app to build the data room.
+
+        The pages offered are those that match the name in the request (else the title of the
+        data room itself), the top of the workspace is always one of them, and a name can be typed.
+
+        Returns:
+            Whether to build it, and inside which page (``None``: at the top of the workspace).
+        """
+        prompts, settings = ctx.prompts, ctx.settings
+        notion = Notion(ctx, app)
+        found = re.search(settings.notes_where_pattern, request)
+        query = next((g for g in (found.groups() if found else ()) if g), "").strip()
+        for _ in range(settings.notes_where_tries):
+            found_pages: dict[str, NotionPage] = {}
+            for search in [query] if query else settings.notes_where_queries:
+                for page in ctx.isolated(search, lambda q=search: notion.search(q), []) or []:
+                    found_pages.setdefault(page.url, page)
+            pages = [p for p in found_pages.values() if p.title != settings.notes_title][
+                : settings.notes_where_options
+            ]
+            note = (
+                prompts.dataroom_where_unknown.format(name=query, app=app) + "\n\n"
+                if query and not pages
+                else ""
+            )
+            answer = ctx.choose(
+                prompts.dataroom_where_title.format(app=app),
+                note + prompts.dataroom_where_detail.format(preview=preview[:1500]),
+                [prompts.dataroom_where_top, *(page.title for page in pages)],
+                allow_text=True,
+            )
+            if answer is None:
+                return False, None
+            index, typed = answer
+            if index is not None:
+                return True, (pages[index - 1] if index > 0 else None)
+            query = typed
+        return False, None
 
     # -- where the documents are ---------------------------------------------------------------
 

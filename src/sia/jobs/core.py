@@ -140,6 +140,9 @@ class JobServices:
         linkedin_log: Which profiles were asked already.
         mailbox: Asks a company's mail server whether a mailbox exists; ``None`` does not ask.
         patterns: How companies build their addresses, as learned; ``None`` keeps nothing.
+        company: Gives the text about the user's company (what they wrote in the dashboard), put
+            after the system text of every request a task makes, so drafts and notes are written
+            for that company; ``None`` adds nothing.
     """
 
     model: Callable[[], BaseChatModel]
@@ -159,6 +162,7 @@ class JobServices:
     linkedin_log: LinkedInLog | None = None
     mailbox: MailboxChecker | None = None
     patterns: PatternBook | None = None
+    company: Callable[[], str] | None = None
 
 
 class JobContext:
@@ -312,7 +316,7 @@ class JobContext:
             try:
                 reply = self._within(
                     lambda: self.services.model().invoke(
-                        [SystemMessage(system), HumanMessage(prompt)]
+                        [SystemMessage(system + self._company()), HumanMessage(prompt)]
                     ),
                     settings.model_seconds,
                 )
@@ -325,6 +329,11 @@ class JobContext:
                 if attempt + 1 < settings.model_tries:
                     self.sleep(settings.model_backoff_seconds)
         raise JobFailed(self.prompts.model_failed.format(error=failure)) from failure
+
+    def _company(self) -> str:
+        """What the user wrote about their company, or empty."""
+        provider = self.services.company
+        return provider() if provider else ""
 
     def ask_json(self, system: str, prompt: str, default: Any = None) -> Any:
         """One request to the model whose answer is JSON; ``default`` if it never is.
@@ -367,6 +376,19 @@ class JobContext:
         self._changed()
         answer = self.services.approvals.ask(self.record.id, title, detail, self.cancelled)
         self.check()  # a stop while waiting ends the task: it is not a "no" to carry on after
+        return answer
+
+    def choose(
+        self, title: str, detail: str, options: list[str], allow_text: bool = False
+    ) -> tuple[int | None, str] | None:
+        """Ask the user where or which; ``None`` if they said no. Like :meth:`approve`."""
+        self.check()
+        self.record.step = f"Waiting for your answer: {title}"
+        self._changed()
+        answer = self.services.approvals.choose(
+            self.record.id, title, detail, options, self.cancelled, allow_text
+        )
+        self.check()
         return answer
 
     def about_the_user(self) -> str:
@@ -512,6 +534,14 @@ class JobRunner:
         self._last_save = 0.0
         self._slots = threading.BoundedSemaphore(services.settings.max_parallel_tasks)
         self._load()
+
+    def use_hub(self, hub: McpHub | None) -> None:
+        """Give tasks the connected apps as they are now.
+
+        The runner is made once, when the server starts. Apps added or removed later live in a
+        newer hub, so without this a task never saw an app connected after the start.
+        """
+        self._services.hub = hub
 
     @property
     def kinds(self) -> list[str]:

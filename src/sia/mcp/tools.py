@@ -237,6 +237,9 @@ class McpTools:
             if status is None or not status.connected:
                 continue
             status.offered, status.hidden = [], []  # built again for each agent: start afresh
+            status.for_tasks = server.tasks_only
+            if server.tasks_only:
+                continue  # only tasks use it: no tool of it is prompt text for the chat
             for remote in hub.tools(server.name):
                 reason = cls._why_not(server, remote)
                 tool = cls._tool(hub, server.name, remote, settings, prompts)

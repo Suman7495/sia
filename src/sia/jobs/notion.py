@@ -57,8 +57,23 @@ class Notion:
         )
         return self.parse(self._ctx.call(self._app, tool, {name: query}))
 
-    def create_page(self, title: str, content: str) -> str:
+    ID: ClassVar[re.Pattern[str]] = re.compile(
+        r"([0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12})(?![0-9a-f])", re.I
+    )
+
+    @classmethod
+    def page_id(cls, address: str) -> str:
+        """The id at the end of a page's address (empty if there is none)."""
+        found = cls.ID.findall(address.split("?")[0])
+        return found[-1] if found else ""
+
+    def create_page(self, title: str, content: str, parent: NotionPage | None = None) -> str:
         """Make a page with ``title`` and Markdown ``content``; return what the app answered.
+
+        Args:
+            title: The page's title.
+            content: Its text, in Markdown.
+            parent: The page to make it inside; ``None`` makes it at the top of the workspace.
 
         Raises:
             JobFailed: If the app refused.
@@ -75,6 +90,15 @@ class Notion:
                 raise JobFailed(self._ctx.prompts.notes_shape.format(app=self._app))
         else:
             arguments = {"pages": [page]}
+        identifier = self.page_id(parent.url) if parent else ""
+        if identifier and (not properties or "parent" in properties):
+            place: dict[str, Any] = {"page_id": identifier}
+            # Some versions of the app want the kind of parent named too: the schema says.
+            if "type" in Schema.properties(properties["parent"]):
+                place["type"] = Schema.choose(
+                    Schema.properties(properties["parent"])["type"], "page_id", "page_id"
+                )
+            arguments["parent"] = place
         return self._ctx.call(self._app, tool, arguments)
 
     @classmethod

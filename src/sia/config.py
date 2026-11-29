@@ -645,8 +645,28 @@ class MemorySettings:
         command_this: Words that make "remember ..." mean the selection.
         command_secret: Pattern for what is never kept (passwords, keys, card numbers).
         command_verbs: First-person verbs and their third-person form, for stating a fact.
+        company_fields: The details of the user's company that are kept, in this order: key and
+            the label shown in the dashboard and told to the model.
+        company_field_chars: Longest text of one company detail (the rest is cut).
+        company_inject_chars: Most text of the company profile put in the prompt.
     """
 
+    company_fields: tuple[tuple[str, str], ...] = (
+        ("name", "Company name"),
+        ("description", "What the company does"),
+        ("website", "Website"),
+        ("product_docs", "Product documentation"),
+        ("youtube", "YouTube"),
+        ("linkedin", "LinkedIn"),
+        ("twitter", "X / Twitter"),
+        ("registration", "Company registration number"),
+        ("address", "Address"),
+        ("customers", "Example customers"),
+        ("audience", "Who it sells to"),
+        ("notes", "Anything else Sia should know"),
+    )
+    company_field_chars: int = 1200
+    company_inject_chars: int = 2400
     roles: str = (
         "engineer|developer|designer|founder|co-?founder|ceo|cto|coo|cfo|"
         "manager|director|student|teacher|professor|doctor|nurse|lawyer|"
@@ -1384,10 +1404,17 @@ class JobSettings:
         mail_inbox_tool: Tool that lists the messages of the whole mailbox.
         mail_draft_tool: Tool that creates a draft (it never sends).
         notes_page_tool: Tool that creates a page in the notes app.
+        notes_where_options: Most pages offered as the place to build the data room in.
+        notes_where_queries: What is searched for pages to offer, when the request names none.
+        notes_where_pattern: Finds the name of the page the request wants the data room built in
+            (in quotes, or after "called", "named" or "titled").
+        notes_where_tries: How many times a typed page name that is not found is asked again.
         notion_search_tool: Tool of the notes app that searches its pages.
         notion_pages: Most pages looked at when a data room is made from the notes app.
         mail_scan: Most messages read from a folder.
         followup_days: How far back "contacted" reaches when the request gives no period.
+        mail_unread_pattern: Words in a request that limit it to mail the user has not opened yet
+            ("draft replies to my unread emails").
         followup_sent_words: Pattern for requests about mail the user sent that got no answer
             ("investors I wrote to who did not reply"); anything else about mail the user has
             not answered means mail they received.
@@ -1495,10 +1522,17 @@ class JobSettings:
     mail_inbox_tool: str = "list-mail-messages"
     mail_draft_tool: str = "create-draft-email"
     notes_page_tool: str = "notion-create-pages"
+    notes_where_options: int = 8
+    notes_where_queries: tuple[str, ...] = ("fundraising", "investors", "company")
+    notes_where_pattern: str = (
+        r"[\"\u201c']([^\"\u201d']{2,60})[\"\u201d']|\b(?:called|named|titled)\s+([^\n.,;]{2,60})"
+    )
+    notes_where_tries: int = 3
     notion_search_tool: str = "notion-search"
     notion_pages: int = 60
     mail_scan: int = 200
     followup_days: int = 42
+    mail_unread_pattern: str = r"\b(?:unread|not (?:yet )?read|ungelesen\w*)\b"
     followup_sent_words: str = (
         r"\b(?:contacted|wrote to|written to|sent to|emailed|e-mailed|reached out|outreach|"
         r"pitched|we wrote|i wrote|we sent|i sent|who (?:have not|haven'?t|did not|didn'?t|"

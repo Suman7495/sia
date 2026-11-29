@@ -243,19 +243,36 @@ class Rig:
         self.runner = JobRunner(JobKinds.factories(), self.services, history)
 
     def run(
-        self, kind: str, request: str, answers: tuple[bool, ...] = (), seconds: float = 20
+        self,
+        kind: str,
+        request: str,
+        answers: tuple[bool | int | str, ...] = (),
+        seconds: float = 20,
     ) -> JobRecord:
         """Run a task; answer its questions in order with ``answers`` (yes if none left)."""
         record = self.runner.start(kind, request)
         self.wait(record, answers, seconds)
         return record
 
-    def wait(self, record: JobRecord, answers: tuple[bool, ...] = (), seconds: float = 20) -> None:
+    def wait(
+        self, record: JobRecord, answers: tuple[bool | int | str, ...] = (), seconds: float = 20
+    ) -> None:
+        """Answer the task's questions in turn.
+
+        ``True``/``False`` is yes/no (a question with options takes the first one on yes), a number
+        is the option picked, text is an answer typed instead.
+        """
         deadline = time.monotonic() + seconds
         replies = list(answers)
         while record.open and time.monotonic() < deadline:
             for item in self.approvals.pending():
-                self.approvals.answer(item.id, replies.pop(0) if replies else True)
+                reply = replies.pop(0) if replies else True
+                if isinstance(reply, str):
+                    self.approvals.answer(item.id, True, text=reply)
+                elif isinstance(reply, bool):
+                    self.approvals.answer(item.id, reply, choice=0 if item.options else None)
+                else:
+                    self.approvals.answer(item.id, True, choice=reply)
             time.sleep(0.02)
         assert not record.open, "the task did not finish"
 

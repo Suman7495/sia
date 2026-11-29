@@ -87,6 +87,7 @@ class ServerStatus:
         error: Why it did not, if it did not.
         offered: The tools given to the model.
         hidden: Tools not given, each with the reason (usually: not marked read-only).
+        for_tasks: The app is only for background tasks: chat is given none of its tools.
         needs_sign_in: Whether the app is waiting for the user to sign in (never signed in, or the
             sign-in ran out): Settings shows it as needing attention, with a Sign in button.
     """
@@ -97,6 +98,7 @@ class ServerStatus:
     offered: list[str] = field(default_factory=list)
     hidden: list[tuple[str, str]] = field(default_factory=list)
     needs_sign_in: bool = False
+    for_tasks: bool = False
 
 
 class McpHub:

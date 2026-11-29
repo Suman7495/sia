@@ -1132,3 +1132,23 @@ class TestTheAppIsSearchedForTheModel:
         assert router.route("add a paragraph to this Notion page", on_notion) is None
         elsewhere = "[Screen context]\nApp: Code\nWindow: sia\n"
         assert router.route("add a paragraph to my Notion page called MCP Test", elsewhere)
+
+
+class TestAppsForTasksOnly:
+    def test_a_tasks_only_app_gives_chat_no_tools_but_is_connected_and_usable(self, hub):
+        server = demo(tasks_only=True, allow_actions=True)
+        connected = hub(server)
+        assert offered(connected, server) == {}
+        (status,) = connected.status()
+        assert status.connected and status.for_tasks and status.offered == []
+        assert connected.tools("demo")  # a task can still see and call every tool
+
+    def test_the_flag_is_saved_and_read_back(self, tmp_path):
+        path = tmp_path / "mcp.json"
+        McpConfigFile.save(path, [demo(tasks_only=True)])
+        assert McpConfigFile.load(path)[0][0].tasks_only is True
+
+    def test_the_outlook_drafts_app_of_an_older_file_counts_as_tasks_only(self, tmp_path):
+        path = tmp_path / "mcp.json"
+        path.write_text(json.dumps({"servers": {"microsoft-365-drafts": {"command": "npx"}}}))
+        assert McpConfigFile.load(path)[0][0].tasks_only is True

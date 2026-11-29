@@ -850,6 +850,7 @@ class Sia:
                     self._personal.settings,
                     self._config.prompts,
                     self._personal.activity,
+                    self._personal.company,
                 )
             )
         return middleware

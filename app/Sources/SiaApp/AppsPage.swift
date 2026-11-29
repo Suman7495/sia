@@ -2,12 +2,13 @@ import AppKit
 import SwiftUI
 import SiaCore
 
-/// A logo for an app: its colour and a letter or symbol, drawn here. The brands' own artwork is not
-/// bundled; a coloured tile with the initial reads as the same thing at card size.
+/// The logo of an app: the brand's own, from Brandfetch (once, then kept on this Mac), and until that
+/// arrives, or when there is none, a coloured tile with a letter or symbol drawn here.
 struct AppLogo: View {
     let id: String
     let name: String
     var size: CGFloat = 46
+    @State private var brand: NSImage?
 
     private var style: (color: Color, symbol: String?, letter: String) {
         switch id {
@@ -22,8 +23,23 @@ struct AppLogo: View {
     }
 
     var body: some View {
+        Group {
+            if let brand {
+                Image(nsImage: brand).resizable().interpolation(.high).scaledToFit()
+                    .padding(size * 0.1)
+                    .frame(width: size, height: size)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+            } else {
+                tile
+            }
+        }
+        .task(id: id) { brand = await LogoStore.shared.image(forApp: id).flatMap { NSImage(data: $0) } }
+    }
+
+    private var tile: some View {
         let style = style
-        RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+        return RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
             .fill(LinearGradient(colors: [style.color, style.color.opacity(0.78)], startPoint: .top, endPoint: .bottom))
             .frame(width: size, height: size)
             .overlay {
@@ -219,7 +235,14 @@ struct AppsPage: View {
         guard let app else { return .notAdded }
         if apps.removing.contains(app.name) { return .removing }
         if app.connected {
-            if app.offered.isEmpty { return .warning("Connected, but Sia has no tools from it.") }
+            if app.forTasks { return .ready("Connected: used by background tasks (\(app.toolCount) tools). Chat does not use it.") }
+            if app.offered.isEmpty {
+                // Chat's prompt has room for only so many tools; tasks call an app directly and are not limited by it.
+                if app.hidden.contains(where: { $0.reason.hasPrefix("left out") }) {
+                    return .ready("Connected. Chat has no room for its tools (other apps use it up); tasks can use it.")
+                }
+                return .warning("Connected, but Sia has no tools from it.")
+            }
             let more = app.hidden.isEmpty ? "" : ", \(app.hidden.count) not offered"
             return .ready("Connected: \(app.offered.count) tools\(more).")
         }

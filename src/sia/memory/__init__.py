@@ -14,6 +14,7 @@ Everything lives in one SQLite file in Sia's data directory, readable only by yo
 
 from sia.memory.activity import Activity, ActivityLog
 from sia.memory.capture import FactCapture
+from sia.memory.company import CompanyProfile
 from sia.memory.database import MemoryDatabase
 from sia.memory.episodes import ConversationLog, Snippet, StoredMessage
 from sia.memory.facts import Fact, FactStore, MemoryRefused
@@ -24,6 +25,7 @@ from sia.memory.tasks import Task, TaskMemory
 __all__ = [
     "Activity",
     "ActivityLog",
+    "CompanyProfile",
     "ConversationLog",
     "Fact",
     "FactCapture",

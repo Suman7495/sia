@@ -151,6 +151,7 @@ class McpPresets:
                 name="microsoft-365-drafts",
                 command="npx",
                 args=("-y", cls.PACKAGE, "--preset", "mail", "--enabled-tools", cls.MAIL_TOOLS),
+                tasks_only=True,
             ),
             signin_args=("--login",),
         )

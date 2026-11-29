@@ -7,6 +7,7 @@ from pathlib import Path
 from sia.config import MemorySettings
 from sia.memory.activity import ActivityLog
 from sia.memory.capture import FactCapture
+from sia.memory.company import CompanyProfile
 from sia.memory.database import MemoryDatabase
 from sia.memory.episodes import ConversationLog
 from sia.memory.facts import FactStore
@@ -34,6 +35,7 @@ class PersonalMemory:
         self.activity = ActivityLog(database, settings)
         self.styles = WritingSamples(database, settings)
         self.tasks = TaskMemory(database)
+        self.company = CompanyProfile(database, settings)
 
     @classmethod
     def open(cls, settings: MemorySettings, directory: Path | None) -> PersonalMemory | None:

@@ -245,3 +245,29 @@ public enum AssistantName {
         return name
     }
 }
+
+/// One detail of the user's company (website, registration number...) and what is written in it.
+public struct CompanyField: Decodable, Equatable, Sendable, Identifiable {
+    public var id: String { key }
+    public let key: String
+    public let label: String
+    public var value: String
+
+    public init(key: String, label: String, value: String) {
+        self.key = key
+        self.label = label
+        self.value = value
+    }
+}
+
+/// The company details Sia keeps, as the server reports them.
+public struct CompanyProfile: Decodable, Equatable, Sendable {
+    /// False when memory is off, so nothing can be kept.
+    public let enabled: Bool
+    public let fields: [CompanyField]
+
+    public init(enabled: Bool, fields: [CompanyField]) {
+        self.enabled = enabled
+        self.fields = fields
+    }
+}

@@ -28,6 +28,7 @@ class Message:
         conversation: The thread's id.
         preview: The start of the text.
         sender: The address it came from (the user's own for a sent message).
+        read: Whether the user has opened it (``True`` when the mailbox does not say).
     """
 
     subject: str
@@ -37,6 +38,7 @@ class Message:
     conversation: str
     preview: str
     sender: str = ""
+    read: bool = True
 
 
 class Mailbox:
@@ -90,9 +92,15 @@ class Mailbox:
                 found.append(self._message(item, to, str(item.get("sentDateTime") or "")))
         return found
 
-    def received(self, days: int) -> list[Message]:
-        """What reached the user in the last ``days`` days (from anyone), newest first."""
+    def received(self, days: int, unread: bool = False) -> list[Message]:
+        """What reached the user in the last ``days`` days (from anyone), newest first.
+
+        Args:
+            days: How far back to look.
+            unread: Only what the user has not opened yet.
+        """
         settings = self._ctx.settings
+        since = f"receivedDateTime ge {self._since(days)}"
         text = self._ctx.call(
             self._app,
             settings.mail_inbox_tool,
@@ -100,8 +108,9 @@ class Mailbox:
                 settings.mail_inbox_tool,
                 {
                     "$top": settings.mail_scan * 3,
-                    "$select": "subject,from,receivedDateTime,conversationId,bodyPreview",
-                    "$filter": f"receivedDateTime ge {self._since(days)}",
+                    "$select": "subject,from,receivedDateTime,conversationId,bodyPreview,isRead",
+                    # The ordering property comes first in the filter (a rule of Graph).
+                    "$filter": f"{since} and isRead eq false" if unread else since,
                     "$orderby": "receivedDateTime desc",
                 },
             ),
@@ -110,7 +119,10 @@ class Mailbox:
         for item in self._items(text):
             sender = (item.get("from") or {}).get("emailAddress", {})
             if sender.get("address"):
-                found.append(self._message(item, sender, str(item.get("receivedDateTime") or "")))
+                message = self._message(item, sender, str(item.get("receivedDateTime") or ""))
+                # The filter is asked of the app; checked here too, in case it left the filter out.
+                if not (unread and message.read):
+                    found.append(message)
         return found
 
     def answered(self, days: int) -> tuple[set[str], set[str]]:
@@ -199,6 +211,7 @@ class Mailbox:
             str(item.get("conversationId") or ""),
             str(item.get("bodyPreview") or ""),
             str(sender.get("address") or ""),
+            item.get("isRead") is not False,
         )
 
     @staticmethod

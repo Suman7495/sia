@@ -641,7 +641,7 @@ class TestNotionDataRoom:
             {"notion-search": self.PAGES, "notion-create-pages": {"ok": True}},
             schemas={
                 "notion-search": {"query": {}},
-                "notion-create-pages": {"pages": {"type": "array"}},
+                "notion-create-pages": {"pages": {"type": "array"}, "parent": {"type": "object"}},
             },
         )
 
@@ -668,6 +668,51 @@ class TestNotionDataRoom:
         assert "- [ ] Shareholder agreement: (missing)" in body["content"]
         assert "## Missing" in body["content"] and "documents found" in body["content"]
         assert "Data Room page is in notion" in record.summary
+
+    def test_it_asks_where_to_build_it_and_builds_it_inside_the_page_chosen(self, tmp_path):
+        hub = self.hub()
+        hub.answers["notion-search"] = {
+            "results": [
+                {
+                    "id": "1",
+                    "title": "Cap table 2025",
+                    "url": f"https://www.notion.so/Cap-{'a' * 32}",
+                }
+            ]
+        }
+        rig = Rig(
+            tmp_path, self.model(), hub=hub, settings=JobSettings(model_seconds=5, notion_pages=10)
+        )
+        asked = []
+        original = rig.approvals.choose
+
+        def spy(job, title, detail, options, cancelled, allow_text=False):
+            asked.append((title, options, allow_text))
+            return original(job, title, detail, options, cancelled, allow_text)
+
+        rig.approvals.choose = spy
+        record = rig.run("dataroom", "Build a data room from our Notion", answers=(1,))
+        assert record.status == "done", record.error
+        title, options, allow_text = asked[0]
+        assert "Where in notion" in title and allow_text
+        assert options[0].startswith("At the top") and "Cap table 2025" in options
+        (call,) = hub.made("notion-create-pages")
+        assert call["parent"]["page_id"] == "a" * 32
+        assert "inside" in record.summary
+
+    def test_a_typed_page_name_is_searched_and_asked_about_again(self, tmp_path):
+        hub = self.hub()
+        rig = Rig(
+            tmp_path, self.model(), hub=hub, settings=JobSettings(model_seconds=5, notion_pages=10)
+        )
+        record = rig.run(
+            "dataroom", "Build a data room from our Notion", answers=("Fundraising", 0)
+        )
+        assert record.status == "done", record.error
+        searched = [a for a in hub.made("notion-search") if a.get("query") == "Fundraising"]
+        assert searched
+        (call,) = hub.made("notion-create-pages")
+        assert "parent" not in call  # the top of the workspace was picked the second time
 
     def test_nothing_is_created_in_notion_without_a_yes(self, tmp_path):
         hub = self.hub()
@@ -739,7 +784,9 @@ class TestNotionDataRoom:
         assert record.status == "done"
         (made,) = hub.made("notion-create-pages")
         assert "Cap table.csv" in made["pages"][0]["content"]
-        assert hub.made("notion-search") == []  # the folder was the source
+        assert (
+            len(hub.made("notion-search")) <= 3
+        )  # only the pages offered as a place, none for documents
 
 
 def test_every_kind_is_registered_and_checked_early():
@@ -765,3 +812,18 @@ class TestHiddenAddresses:
         assert EmailFinder.addresses(EmailFinder.uncloaked(markup), "alpha.de") == [
             "anna.berg@alpha.de"
         ]
+
+
+class TestAppsAddedAfterTheStart:
+    """The runner is made when the server starts; apps connected later must still reach tasks."""
+
+    def test_a_task_sees_an_app_given_to_the_runner_later(self, tmp_path):
+        rig, hub = TestFollowUps().rig(tmp_path)
+        rig.services.hub = None  # the server started with no apps
+        assert (
+            JobContext.app_with(SimpleNamespace(services=rig.services), "create-draft-email")
+            is None
+        )
+        rig.runner.use_hub(hub)
+        context = SimpleNamespace(services=rig.services)
+        assert JobContext.app_with(context, "create-draft-email") is not None

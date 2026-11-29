@@ -57,6 +57,34 @@ public enum Suggestions {
         ]
     }
 
+    /// What to offer for an email or a chat in front of the user: handle what they are reading, or answer
+    /// it. The reply is written into the field when there is one (else put on the clipboard).
+    ///
+    /// - Parameters:
+    ///   - situation: Where the bar opened.
+    ///   - readsEmail: The window shows one email, not a folder listing.
+    ///   - language: The Mac's language, which "Translate" goes into.
+    public static func forSituation(_ situation: Situation, readsEmail: Bool, language: String = systemLanguage) -> [Suggestion] {
+        switch situation {
+        case .email:
+            var offered: [Suggestion] = []
+            if readsEmail {
+                offered.append(Suggestion(label: "Summarize", message: "Summarize this email."))
+                offered.append(Suggestion(label: "Translate", message: "Translate this email into \(language)."))
+            }
+            offered.append(Suggestion(label: "Draft a reply", message: "Write a reply.", writes: true))
+            return offered
+        case .chat:
+            return [
+                Suggestion(label: "Write a reply", message: "Write a reply.", writes: true),
+                Suggestion(label: "Summarize", message: "Summarize this conversation."),
+                Suggestion(label: "Translate", message: "Translate this conversation into \(language)."),
+            ]
+        case .other:
+            return []
+        }
+    }
+
     /// What to offer in a text field: translate it, shorten it, fix it: each is written into the field,
     /// where the user is already (an email, a message). An empty field offers a reply.
     ///

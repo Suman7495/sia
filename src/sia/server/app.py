@@ -133,9 +133,15 @@ class TaskRequest(BaseModel):
 
 
 class AnswerRequest(BaseModel):
-    """Body of ``POST /v1/approvals/{id}``: yes or no."""
+    """Body of ``POST /v1/approvals/{id}``: yes or no.
+
+    For a question with options, ``choice`` is the position of the one picked, or ``text`` is an
+    answer typed instead.
+    """
 
     allow: bool
+    choice: int | None = None
+    text: str = ""
 
 
 class NameRequest(BaseModel):
@@ -381,6 +387,12 @@ class SiaServer:
             "/v1/apps/{name}/signin", self.sign_in_state, methods=["GET"], dependencies=protected
         )
         self._app.add_api_route("/v1/memory", self.memory, methods=["GET"], dependencies=protected)
+        self._app.add_api_route(
+            "/v1/company", self.company, methods=["GET"], dependencies=protected
+        )
+        self._app.add_api_route(
+            "/v1/company", self.save_company, methods=["PUT"], dependencies=protected
+        )
         self._app.add_api_route(
             "/v1/conversation/resume/{conversation_id}",
             self.resume_conversation,
@@ -650,6 +662,21 @@ class SiaServer:
         """List what Sia remembers about the user, so they can see it."""
         return await asyncio.to_thread(self._service.memory_overview)
 
+    async def company(self) -> dict[str, Any]:
+        """The details of the user's company, for the dashboard."""
+        return await asyncio.to_thread(self._service.company)
+
+    async def save_company(self, body: dict[str, str]) -> dict[str, Any]:
+        """Save the company details the user typed.
+
+        Raises:
+            HTTPException: 409 if memory is off.
+        """
+        try:
+            return await asyncio.to_thread(self._service.save_company, body)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
     async def memory_conversation(self, conversation_id: int) -> dict[str, Any]:
         """Everything said in one stored conversation."""
         messages = await asyncio.to_thread(self._service.memory_conversation, conversation_id)
@@ -709,7 +736,7 @@ class SiaServer:
         Raises:
             HTTPException: 404 if the question is not open any more.
         """
-        if not self._service.answer_approval(approval, body.allow):
+        if not self._service.answer_approval(approval, body.allow, body.choice, body.text):
             raise HTTPException(status_code=404, detail="that question is not open")
         return Response(status_code=204)
 

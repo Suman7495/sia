@@ -31,6 +31,31 @@ public struct TaskApproval: Decodable, Equatable, Identifiable, Sendable {
     public let title: String
     /// What exactly would be done.
     public let detail: String
+    /// Places to choose from, for a question that is more than yes or no (empty otherwise).
+    public let options: [String]
+    /// Whether the user may type an answer of their own.
+    public let allowText: Bool
+
+    private enum CodingKeys: String, CodingKey { case id, job, title, detail, options, allowText = "allow_text" }
+
+    public init(id: Int, job: Int, title: String, detail: String, options: [String] = [], allowText: Bool = false) {
+        self.id = id
+        self.job = job
+        self.title = title
+        self.detail = detail
+        self.options = options
+        self.allowText = allowText
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(Int.self, forKey: .id)
+        job = try values.decode(Int.self, forKey: .job)
+        title = try values.decode(String.self, forKey: .title)
+        detail = try values.decode(String.self, forKey: .detail)
+        options = try values.decodeIfPresent([String].self, forKey: .options) ?? []
+        allowText = try values.decodeIfPresent(Bool.self, forKey: .allowText) ?? false
+    }
 }
 
 /// Every task, the kinds there are, and the questions waiting for an answer.

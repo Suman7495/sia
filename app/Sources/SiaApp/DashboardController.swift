@@ -4,13 +4,14 @@ import SiaCore
 
 /// The pages of the dashboard.
 enum DashboardPage: Hashable, Identifiable {
-    case chat, tasks, memory, apps, docs
+    case chat, tasks, company, memory, apps, docs
     case settings(SettingsPage)
 
     var id: String {
         switch self {
         case .chat: "chat"
         case .tasks: "tasks"
+        case .company: "company"
         case .memory: "memory"
         case .apps: "apps"
         case .docs: "docs"
@@ -22,6 +23,7 @@ enum DashboardPage: Hashable, Identifiable {
         switch self {
         case .chat: "Chat"
         case .tasks: "Tasks"
+        case .company: "Company"
         case .memory: "Memory"
         case .apps: "Apps"
         case .docs: "Docs"
@@ -33,6 +35,7 @@ enum DashboardPage: Hashable, Identifiable {
         switch self {
         case .chat: "bubble.left.and.bubble.right"
         case .tasks: "checklist"
+        case .company: "building.2"
         case .memory: "brain"
         case .apps: "square.grid.2x2"
         case .docs: "book"
@@ -40,7 +43,7 @@ enum DashboardPage: Hashable, Identifiable {
         }
     }
 
-    static let main: [DashboardPage] = [.chat, .tasks, .memory, .apps, .docs]
+    static let main: [DashboardPage] = [.chat, .tasks, .company, .memory, .apps, .docs]
     static let settingsPages: [DashboardPage] = SettingsPage.allCases.map { .settings($0) }
 }
 
@@ -199,6 +202,7 @@ struct DashboardView: View {
         switch page {
         case .chat: chat
         case .tasks: TasksPage(model: model.settings.tasks)
+        case .company: CompanyPage(settings: model.settings)
         case .memory: MemoryPage(settings: model.settings)
         case .apps: AppsPage(settings: model.settings)
         case .docs: DocsPage()

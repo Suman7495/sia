@@ -43,7 +43,8 @@ class FollowUpJob(Job):
         mailbox = Mailbox(ctx)
         if direction == self.RECEIVED:
             ctx.step(prompts.step_received_mail.format(days=days), 0.1)
-            waiting = self._waiting_for_a_reply(ctx, mailbox, who, days)
+            unread = bool(re.search(settings.mail_unread_pattern, request, re.IGNORECASE))
+            waiting = self._waiting_for_a_reply(ctx, mailbox, who, days, unread)
             what, writer, source = (
                 prompts.waiting_received,
                 prompts.write_reply,
@@ -135,10 +136,13 @@ class FollowUpJob(Job):
         return self._one_per_person(silent)
 
     def _waiting_for_a_reply(
-        self, ctx: JobContext, mailbox: Mailbox, who: str, days: int
+        self, ctx: JobContext, mailbox: Mailbox, who: str, days: int, unread: bool = False
     ) -> list[Message]:
-        """People who wrote to the user, in threads the user has not answered since."""
-        received = mailbox.received(days)
+        """People who wrote to the user, in threads the user has not answered since.
+
+        With ``unread``, only mail the user has not opened yet.
+        """
+        received = mailbox.received(days, unread)
         if not received:
             raise JobFailed(ctx.prompts.no_received_mail.format(days=days))
         sent = mailbox.sent(days)

@@ -20,11 +20,17 @@ public struct ConnectedApp: Decodable, Equatable, Sendable, Identifiable {
     public let signIn: Bool
     /// Its sign-in has expired or was refused: the user has to press Sign in again.
     public let needsSignIn: Bool
+    /// Only background tasks use it (drafting mail): chat is given none of its tools, on purpose.
+    public let forTasks: Bool
+    /// How many tools the app has in all.
+    public let toolCount: Int
 
     private enum CodingKeys: String, CodingKey {
         case name, connected, error, offered, hidden
         case signIn = "sign_in"
         case needsSignIn = "needs_sign_in"
+        case forTasks = "for_tasks"
+        case toolCount = "tool_count"
     }
 
     public init(from decoder: Decoder) throws {
@@ -36,12 +42,17 @@ public struct ConnectedApp: Decodable, Equatable, Sendable, Identifiable {
         hidden = try values.decodeIfPresent([HiddenTool].self, forKey: .hidden) ?? []
         signIn = try values.decodeIfPresent(Bool.self, forKey: .signIn) ?? false
         needsSignIn = try values.decodeIfPresent(Bool.self, forKey: .needsSignIn) ?? false
+        forTasks = try values.decodeIfPresent(Bool.self, forKey: .forTasks) ?? false
+        toolCount = try values.decodeIfPresent(Int.self, forKey: .toolCount) ?? 0
     }
 
     public init(
         name: String, connected: Bool, error: String? = nil, offered: [String] = [],
-        hidden: [HiddenTool] = [], signIn: Bool = false, needsSignIn: Bool = false
+        hidden: [HiddenTool] = [], signIn: Bool = false, needsSignIn: Bool = false,
+        forTasks: Bool = false, toolCount: Int = 0
     ) {
+        self.forTasks = forTasks
+        self.toolCount = toolCount
         self.signIn = signIn
         self.needsSignIn = needsSignIn
         self.name = name

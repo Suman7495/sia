@@ -18,7 +18,11 @@ class Approval:
         job: The task that asks.
         title: The question, in a line.
         detail: What exactly would be done (recipients, files, the text), for the user to read.
+        options: Places to choose from, for a question that is not only yes or no.
+        allow_text: Whether the user may also type an answer of their own.
         state: ``pending``, ``approved``, ``declined`` or ``expired``.
+        choice: The option the user picked (its position), once answered.
+        text: What the user typed instead, once answered.
         asked: When it was asked (seconds since the epoch).
     """
 
@@ -26,7 +30,11 @@ class Approval:
     job: int
     title: str
     detail: str
+    options: list[str] = field(default_factory=list)
+    allow_text: bool = False
     state: str = "pending"
+    choice: int | None = None
+    text: str = ""
     asked: float = field(default_factory=time.time)
     event: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
 
@@ -37,6 +45,8 @@ class Approval:
             "job": self.job,
             "title": self.title,
             "detail": self.detail,
+            "options": self.options,
+            "allow_text": self.allow_text,
             "state": self.state,
         }
 
@@ -70,22 +80,55 @@ class Approvals:
             detail: What would be done.
             cancelled: Returns True once the task was stopped; the question then counts as no.
         """
+        item = self._wait(Approval(0, job, title, detail), cancelled)
+        return item.state == "approved"
+
+    def choose(
+        self,
+        job: int,
+        title: str,
+        detail: str,
+        options: list[str],
+        cancelled: Callable[[], bool],
+        allow_text: bool = False,
+    ) -> tuple[int | None, str] | None:
+        """Ask where, or which, and wait: the position of the option picked and/or the text typed.
+
+        Returns:
+            ``None`` for no (declined, stopped or no answer in time); otherwise the option's
+            position (``None`` if the user typed instead) and what they typed.
+        """
+        item = self._wait(Approval(0, job, title, detail, options, allow_text), cancelled)
+        if item.state != "approved":
+            return None
+        return item.choice, item.text
+
+    def _wait(self, item: Approval, cancelled: Callable[[], bool]) -> Approval:
         with self._lock:
-            item = Approval(next(self._ids), job, title, detail)
+            item.id = next(self._ids)
             self._items[item.id] = item
         deadline = time.monotonic() + self._timeout
         while not item.event.wait(self.POLL_SECONDS):
             if cancelled() or time.monotonic() > deadline:
                 self._settle(item, "expired")
                 break
-        return item.state == "approved"
+        return item
 
-    def answer(self, approval: int, allow: bool) -> bool:
-        """Record the user's answer. Returns False if there is no such open question."""
+    def answer(self, approval: int, allow: bool, choice: int | None = None, text: str = "") -> bool:
+        """Record the user's answer. Returns False if there is no such open question.
+
+        A choice outside the options, or a typed answer where none is allowed, is no answer.
+        """
         with self._lock:
             item = self._items.get(approval)
         if item is None or item.state != "pending":
             return False
+        if allow and item.options:
+            valid = choice is not None and 0 <= choice < len(item.options)
+            typed = item.allow_text and bool(text.strip())
+            if not (valid or typed):
+                return False
+            item.choice, item.text = (choice if valid else None), text.strip()[:300]
         self._settle(item, "approved" if allow else "declined")
         return True
 

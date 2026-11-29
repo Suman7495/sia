@@ -942,6 +942,18 @@ class TestRepliesToMailTheUserHasNotAnswered:
         assert "noreply@shop.com" not in listed and "me@acme.com" not in listed  # by code
         assert "zoe@client.com" not in listed  # the user wrote back after it
 
+    def test_unread_in_the_request_asks_for_unread_mail_and_drops_what_was_read(self, tmp_path):
+        rig, hub = self.rig(tmp_path)
+        for item in hub.answers["list-mail-messages"]["value"]:
+            item["isRead"] = item["from"]["emailAddress"]["address"] != "max@partner.com"
+        record = rig.run("followups", "draft replies to my unread emails", (True,))
+        assert record.status == "done", record.error
+        asked = hub.made("list-mail-messages")
+        assert "isRead eq false" in asked[0].get("$filter", asked[0].get("filter", ""))
+        listed = rig.model.asked("These are messages the user received")[0]
+        assert "max@partner.com" in listed
+        assert "zoe@client.com" not in listed and "kim@news.org" not in listed
+
     def test_the_wording_decides_the_direction_when_it_is_clear(self, tmp_path):
         rig, _hub = self.rig(tmp_path)
         rig.model.rules[0] = (PROMPTS.plan_followups[:40], '{"direction": "received_unanswered"}')

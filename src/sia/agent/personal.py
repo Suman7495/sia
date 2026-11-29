@@ -11,7 +11,7 @@ from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.messages import SystemMessage
 
 from sia.config import MemorySettings
-from sia.memory import ActivityLog, FactStore
+from sia.memory import ActivityLog, CompanyProfile, FactStore
 from sia.prompts import Prompts
 
 
@@ -30,6 +30,7 @@ class MemoryMiddleware(AgentMiddleware):
         settings: MemorySettings,
         prompts: Prompts,
         activity: ActivityLog | None = None,
+        company: CompanyProfile | None = None,
     ) -> None:
         """Create the middleware.
 
@@ -38,8 +39,10 @@ class MemoryMiddleware(AgentMiddleware):
             settings: How many facts and how many characters to add.
             prompts: Where the wording around the facts comes from.
             activity: What Sia did lately, told to the model too. ``None``: not told.
+            company: The user's company profile, told to the model first. ``None``: not told.
         """
         super().__init__()
+        self._company = company
         self._activity = activity
         self._facts = facts
         self._settings = settings
@@ -61,7 +64,8 @@ class MemoryMiddleware(AgentMiddleware):
             lines.append(f"- {fact.text}")
             used += len(fact.text)
         text = self._prompts.memory_block.format(facts="\n".join(lines)) if lines else ""
-        return text + self._activity_block()
+        company = self._company.block(self._prompts) if self._company else ""
+        return company + text + self._activity_block()
 
     def _activity_block(self) -> str:
         """What was done lately, one line each, with the time it was done (a fixed text)."""

@@ -237,7 +237,17 @@ private struct ContentHeightKey: PreferenceKey {
 enum BarSuggestions {
     @MainActor static func offered(model: ChatModel, state: BarState) -> [Suggestion] {
         if state.showExchange { return model.suggestions }
-        let inField = model.phase == .idle ? Suggestions.forField(state.field) : []
+        guard model.phase == .idle else { return model.screenSuggestions }
+        let inField = Suggestions.forField(state.field)
+        // A field with a draft or a selection is for editing it; otherwise an email or chat in front
+        // of the user gets its own buttons (summarize, translate, reply), also when no field was found.
+        if !inField.isEmpty, state.field.hasDraft || state.field.hasSelection { return inField }
+        if let screen = model.screen {
+            let situation = SituationDetector.detect(screen)
+            let offered = Suggestions.forSituation(
+                situation, readsEmail: SituationDetector.showsOneEmail(screen) || screen.actionable)
+            if !offered.isEmpty { return offered }
+        }
         return inField.isEmpty ? model.screenSuggestions : inField
     }
 }

@@ -69,9 +69,14 @@ final class TasksModel: ObservableObject {
         }
     }
 
-    func answer(_ approval: TaskApproval, allow: Bool) {
+    func answer(_ approval: TaskApproval, allow: Bool, choice: Int? = nil, text: String = "") {
         Task {
-            try? await client.answer(approval.id, allow: allow)
+            do {
+                try await client.answer(approval.id, allow: allow, choice: choice, text: text)
+                message = nil
+            } catch {
+                message = "Could not send your answer: \(Self.describe(error))"
+            }
             await refresh()
         }
     }

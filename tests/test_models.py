@@ -3,8 +3,8 @@ from unittest.mock import patch
 import pytest
 from langchain_ollama import ChatOllama
 
-from tzara.agent.models import ModelCatalog, ModelFactory
-from tzara.config import OllamaSettings
+from sia.agent.models import ModelCatalog, ModelFactory
+from sia.config import OllamaSettings
 
 
 class TestModelCatalog:
@@ -27,9 +27,9 @@ class TestModelCatalog:
             assert all(ModelCatalog.provider_of(model) == provider for model in models)
 
     def test_default_model_is_listed(self):
-        from tzara.config import TzaraConfig
+        from sia.config import SiaConfig
 
-        assert TzaraConfig().model in ModelCatalog.MODELS["ollama"]
+        assert SiaConfig().model in ModelCatalog.MODELS["ollama"]
 
 
 class TestModelFactory:
@@ -48,7 +48,7 @@ class TestModelFactory:
         assert model.profile == {"max_input_tokens": 6144}
 
     def test_other_providers_get_no_ollama_settings(self):
-        with patch("tzara.agent.models.init_chat_model") as init:
+        with patch("sia.agent.models.init_chat_model") as init:
             ModelFactory(OllamaSettings()).create("anthropic:claude-haiku-4-5")
         init.assert_called_once_with("anthropic:claude-haiku-4-5")
 
@@ -65,7 +65,7 @@ class TestModelFactory:
 
 
 class TestContextBudget:
-    """Ollama reports no context size, so Tzara supplies the budget itself."""
+    """Ollama reports no context size, so Sia supplies the budget itself."""
 
     def test_ollama_models_know_how_much_history_fits(self):
         model = ModelFactory(OllamaSettings(num_ctx=16384, reserved_tokens=4096)).create(
@@ -164,7 +164,7 @@ class TestTemperature:
         assert model.temperature is None  # type: ignore[attr-defined]
 
     def test_other_providers_are_given_the_temperature_too(self):
-        with patch("tzara.agent.models.init_chat_model") as init:
+        with patch("sia.agent.models.init_chat_model") as init:
             ModelFactory(OllamaSettings()).create("anthropic:claude-haiku-4-5", temperature=0)
             ModelFactory(OllamaSettings()).create("anthropic:claude-haiku-4-5")
         assert init.call_args_list[0].kwargs == {"temperature": 0}

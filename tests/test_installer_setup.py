@@ -2,18 +2,20 @@ import io
 from pathlib import Path
 
 from helpers import FakeClock
-from tzara.config import InstallerSettings, TzaraConfig
-from tzara.installer.errors import AppNotPublished, SetupError
-from tzara.installer.reporter import Reporter
-from tzara.installer.setup import Installer, SetupOptions
-from tzara.server.daemon import DaemonError, DaemonStatus
+from sia.config import InstallerSettings, SiaConfig
+from sia.installer.errors import AppNotPublished, SetupError
+from sia.installer.record import InstallRecord
+from sia.installer.reporter import Reporter
+from sia.installer.setup import Installer, SetupOptions
+from sia.server.daemon import DaemonError, DaemonStatus
 
-APP = Path("/Users/x/Applications/Tzara.app")
+APP = Path("/Users/x/Applications/Sia.app")
 
 
 class FakeOllama:
     def __init__(self, installed=True, running=True, has_model=True):
         self.installed, self.running, self.model_present = installed, running, has_model
+        self.models_present: list[str] = []
         self.log: list[str] = []
         self.fail_with: SetupError | None = None
 
@@ -24,6 +26,7 @@ class FakeOllama:
         self.log.append("install")
         self.installed = True
         self._maybe_fail()
+        return "download"
 
     def ensure_running(self):
         self.log.append("ensure_running")
@@ -36,6 +39,20 @@ class FakeOllama:
     def pull(self, name):
         self.log.append(f"pull {name}")
         self._maybe_fail()
+
+    def model_names(self):
+        return list(self.models_present)
+
+    def delete_model(self, name):
+        self.log.append(f"delete_model {name}")
+        present = name in self.models_present
+        self.models_present = [m for m in self.models_present if m != name]
+        return present
+
+    def remove(self, via, keep_models):
+        self.log.append(f"remove {via} keep_models={keep_models}")
+        self.installed = False
+        return ["the Ollama app"]
 
     def _maybe_fail(self):
         if self.fail_with:
@@ -120,6 +137,7 @@ class Setup:
         model="ollama:qwen3:8b",
         ollama=None,
         daemon_answers=(False, True),
+        record=None,
         **parts,
     ):
         self.log: list[str] = []
@@ -130,7 +148,7 @@ class Setup:
         self.service = FakeService(self.log, **parts.pop("service", {}))
         self.apps = FakeApps(self.log, **parts.pop("apps", {}))
         self.daemon = FakeDaemon(self.log, daemon_answers, **parts.pop("daemon", {}))
-        config = TzaraConfig(model=model, installer=InstallerSettings(wait_seconds=5))
+        config = SiaConfig(model=model, installer=InstallerSettings(wait_seconds=5))
         self.installer = Installer(
             config,
             Reporter(self.out, interactive=False),
@@ -141,6 +159,7 @@ class Setup:
             platform=platform,
             sleep=self.clock.sleep,
             clock=self.clock,
+            record=record,
         )
 
     @property
@@ -172,15 +191,15 @@ class TestFullSetup:
         setup = Setup()
         setup.installer.setup(SetupOptions())
         assert (
-            "Control+Option" in setup.text
+            "Right Option" in setup.text
             and "Input Monitoring" in setup.text
-            and "tzara" in setup.text
+            and "sia" in setup.text
         )
 
     def test_the_hotkey_hint_is_left_out_when_the_app_was_not_installed(self):
         setup = Setup()
         setup.installer.setup(SetupOptions(app=False))
-        assert "Control+Option" not in setup.text
+        assert "Right Option" not in setup.text
         assert "chat in the terminal" in setup.text
 
 
@@ -243,10 +262,10 @@ class TestTheServer:
     def test_a_server_that_cannot_be_stopped_fails_setup_with_the_reason(self):
         setup = Setup(
             daemon_answers=(True,),
-            daemon={"stop_error": DaemonError("pid 5 does not answer as a Tzara server")},
+            daemon={"stop_error": DaemonError("pid 5 does not answer as a Sia server")},
         )
         assert setup.installer.setup(SetupOptions(app=False)) == 1
-        assert "does not answer as a Tzara server" in setup.text
+        assert "does not answer as a Sia server" in setup.text
         assert "server_job.install" not in setup.log
 
     def test_launchd_refusing_the_job_fails_setup(self):
@@ -297,7 +316,7 @@ class TestAnAppThatIsNotPublishedYet:
         setup = Setup(apps={"fail": AppNotPublished("no build")})
         setup.installer.setup(SetupOptions(open_at_login=True))
         assert "app.open" not in setup.log and "app_job.install" not in setup.log
-        assert "Control+Option" not in setup.text
+        assert "Right Option" not in setup.text
 
     def test_the_server_was_still_set_up(self):
         setup = Setup(apps={"fail": AppNotPublished("no build")})
@@ -309,7 +328,7 @@ class TestOtherSystems:
     def test_without_login_jobs_it_says_how_to_start_the_server(self):
         setup = Setup(platform="linux")
         assert setup.installer.setup(SetupOptions()) == 0
-        assert "tzara start" in setup.text
+        assert "sia start" in setup.text
         assert "server_job.install" not in setup.log
 
     def test_the_app_is_skipped_rather_than_failed(self):
@@ -332,11 +351,62 @@ class TestUninstall:
         for removed in ("server's login job", "app's login job", "the app", "running server"):
             assert removed in setup.text
 
-    def test_leaves_ollama_and_the_models_alone_and_says_so(self):
-        setup = Setup()
+    def test_an_ollama_that_was_there_before_sia_is_left_alone_and_says_so(self):
+        setup = Setup()  # nothing recorded: Sia did not install it
         setup.installer.uninstall()
-        assert "Ollama and its models" in setup.text
-        assert not any("ollama" in entry.lower() for entry in setup.log)
+        assert "before Sia, so it is left in place" in setup.text
+        assert not any(entry.startswith(("remove", "delete_model")) for entry in setup.log)
+
+    def test_the_ollama_and_model_sia_installed_are_removed(self):
+        record = InstallRecord(None)
+        setup = Setup(ollama=FakeOllama(installed=False, has_model=False), record=record)
+        setup.installer.setup(SetupOptions(service=False, app=False))  # a fresh Mac: Sia installs
+        assert record.ollama_via == "download" and record.models == ["qwen3:8b"]
+        setup.ollama.models_present = ["qwen3:8b"]
+        setup.log.clear()
+        assert setup.installer.uninstall() == 0
+        assert "delete_model qwen3:8b" in setup.log
+        assert "remove download keep_models=False" in setup.log
+        assert "the model qwen3:8b" in setup.text and "the Ollama app" in setup.text
+        assert record.ollama_via == "" and record.models == []  # forgotten once removed
+
+    def test_models_the_user_pulled_themselves_survive_and_so_does_their_folder(self):
+        record = InstallRecord(None)
+        record.installed_ollama("download")
+        record.pulled("qwen3:8b")
+        setup = Setup(record=record)
+        setup.ollama.models_present = ["qwen3:8b", "llama3.1:8b"]
+        setup.installer.uninstall()
+        assert "delete_model qwen3:8b" in setup.log and "delete_model llama3.1:8b" not in setup.log
+        assert "remove download keep_models=True" in setup.log
+        assert "1 other model(s) that are not Sia's" in setup.text
+
+    def test_a_model_sia_pulled_into_an_ollama_that_was_already_there_is_removed_alone(self):
+        record = InstallRecord(None)
+        record.pulled("qwen3:8b")
+        setup = Setup(record=record)
+        setup.ollama.models_present = ["qwen3:8b"]
+        setup.installer.uninstall()
+        assert "delete_model qwen3:8b" in setup.log
+        assert not any(entry.startswith("remove") for entry in setup.log)  # the app stays
+
+    def test_an_ollama_that_was_already_pulled_is_not_recorded_as_sias(self):
+        record = InstallRecord(None)
+        setup = Setup(record=record)  # installed, model present
+        setup.installer.setup(SetupOptions(service=False, app=False))
+        assert record.ollama_via == "" and record.models == []
+
+    def test_a_removal_that_fails_says_what_to_do_and_keeps_the_record(self):
+        record = InstallRecord(None)
+        record.installed_ollama("download")
+        setup = Setup(record=record)
+
+        def refuse(via, keep_models):
+            raise SetupError("Could not remove /Applications/Ollama.app. Drag it to the Trash.")
+
+        setup.ollama.remove = refuse  # type: ignore[method-assign]
+        assert setup.installer.uninstall() == 0
+        assert "Drag it to the Trash" in setup.text and record.ollama_via == "download"
 
     def test_says_when_there_was_nothing_to_remove(self):
         setup = Setup(
@@ -348,9 +418,9 @@ class TestUninstall:
         assert "nothing to remove" in setup.text
 
     def test_a_server_that_cannot_be_stopped_is_a_warning_not_a_failure(self):
-        setup = Setup(daemon={"stop_error": DaemonError("not a tzara server")})
+        setup = Setup(daemon={"stop_error": DaemonError("not a sia server")})
         assert setup.installer.uninstall() == 0
-        assert "not a tzara server" in setup.text
+        assert "not a sia server" in setup.text
 
     def test_on_other_systems_only_the_server_is_stopped(self):
         setup = Setup(platform="linux")
@@ -359,5 +429,5 @@ class TestUninstall:
 
 
 def test_create_wires_up_the_real_parts_without_touching_the_network_or_the_system():
-    installer = Installer.create(TzaraConfig(), Reporter(io.StringIO()))
+    installer = Installer.create(SiaConfig(), Reporter(io.StringIO()))
     assert isinstance(installer, Installer)

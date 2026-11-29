@@ -2,7 +2,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.memory import InMemorySaver
 
-from tzara.agent.memory import ConversationMemory
+from sia.agent.memory import ConversationMemory
 
 
 def thread_config(thread_id: str) -> RunnableConfig:

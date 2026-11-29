@@ -2,10 +2,10 @@ from typing import ClassVar
 
 import pytest
 
-from tzara.config import ResearchSettings
-from tzara.prompts import Prompts
-from tzara.tools.research import PassagePicker, Research, Researcher, SubjectFinder
-from tzara.tools.web import PageContent, SearchHit, WebError
+from sia.config import ResearchSettings
+from sia.prompts import Prompts
+from sia.tools.research import PassagePicker, Research, Researcher, SubjectFinder
+from sia.tools.web import PageContent, SearchHit, WebError
 
 
 class FakeBackend:

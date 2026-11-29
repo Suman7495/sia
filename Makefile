@@ -20,12 +20,12 @@ upgrade:
 		--upgrade --output-file requirements.lock
 
 format:
-	ruff format src tests
-	ruff check --fix src tests
+	ruff format src tests bench
+	ruff check --fix src tests bench
 
 lint:
-	ruff format --check src tests
-	ruff check src tests
+	ruff format --check src tests bench
+	ruff check src tests bench
 
 typecheck:
 	mypy
@@ -47,9 +47,9 @@ app:
 app-test:
 	cd app && swift test
 
-# The files a release publishes, which `tzara setup` downloads: the zipped app and its checksum.
+# The files a release publishes, which `sia setup` downloads: the zipped app and its checksum.
 app-release: app
-	cd app/build && rm -f Tzara.app.zip Tzara.app.zip.sha256 \
-		&& ditto -c -k --keepParent Tzara.app Tzara.app.zip \
-		&& shasum -a 256 Tzara.app.zip > Tzara.app.zip.sha256
+	cd app/build && rm -f Sia.app.zip Sia.app.zip.sha256 \
+		&& ditto -c -k --keepParent Sia.app Sia.app.zip \
+		&& shasum -a 256 Sia.app.zip > Sia.app.zip.sha256
 

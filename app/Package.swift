@@ -2,19 +2,19 @@
 import PackageDescription
 
 let package = Package(
-    name: "TzaraApp",
+    name: "SiaApp",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "TzaraApp", targets: ["TzaraApp"]),
-        .executable(name: "TzaraChatProbe", targets: ["TzaraChatProbe"]),
+        .executable(name: "SiaApp", targets: ["SiaApp"]),
+        .executable(name: "SiaChatProbe", targets: ["SiaChatProbe"]),
     ],
     targets: [
         // Everything that does not need a screen: easy to unit-test.
-        .target(name: "TzaraCore"),
+        .target(name: "SiaCore"),
         // The menu-bar app: hotkey, floating chat box, settings.
-        .executableTarget(name: "TzaraApp", dependencies: ["TzaraCore"]),
+        .executableTarget(name: "SiaApp", dependencies: ["SiaCore"]),
         // Streams one reply to the terminal, to check the client against a real server.
-        .executableTarget(name: "TzaraChatProbe", dependencies: ["TzaraCore"]),
-        .testTarget(name: "TzaraCoreTests", dependencies: ["TzaraCore"]),
+        .executableTarget(name: "SiaChatProbe", dependencies: ["SiaCore"]),
+        .testTarget(name: "SiaCoreTests", dependencies: ["SiaCore"]),
     ]
 )

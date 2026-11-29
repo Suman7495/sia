@@ -5,9 +5,9 @@ import sys
 
 import pytest
 
-from tzara.config import ServerSettings
-from tzara.paths import DataLocation
-from tzara.server.files import NameStore, ServerInfo, ServerInfoFile, ServerPaths, TokenStore
+from sia.config import ServerSettings
+from sia.paths import DataLocation
+from sia.server.files import NameStore, ServerInfo, ServerInfoFile, ServerPaths, TokenStore
 
 POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 

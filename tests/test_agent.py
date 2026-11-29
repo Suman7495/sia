@@ -1,3 +1,4 @@
+import json
 import logging
 import sys
 import warnings
@@ -10,14 +11,15 @@ from langchain_core._api import LangChainBetaWarning
 from langchain_ollama import ChatOllama
 
 from helpers import PromptAwareFakeModel, RecordingFakeModel, fake_creator
-from tzara.agent import Tzara
-from tzara.agent.memory import ConversationMemory, HistoryMessage
-from tzara.agent.models import ModelFactory
-from tzara.config import TzaraConfig
+from sia.agent import Sia
+from sia.agent.memory import ConversationMemory, HistoryMessage
+from sia.agent.models import ModelFactory
+from sia.config import SiaConfig
 
 EXPECTED_TOOLS = {
     "read_webpage",
     "research",
+    "read_screen",
 }
 
 # Only offered on a Mac, so the expected set depends on where the tests run.
@@ -30,10 +32,10 @@ TOOL_DESCRIPTION_BUDGET = 3500
 
 def agent_with_fake_model(
     *replies: str, memory: ConversationMemory | None = None, **config_overrides
-) -> tuple[Tzara, RecordingFakeModel]:
+) -> tuple[Sia, RecordingFakeModel]:
     """Build an agent whose chat model is a fake that gives ``replies`` in turn."""
-    config = TzaraConfig(**config_overrides)
-    agent = Tzara(config=config, memory=memory)
+    config = SiaConfig(**config_overrides)
+    agent = Sia(config=config, memory=memory)
     model = RecordingFakeModel.replying(*(replies or ("Hello there",)))
     agent._factory.create = fake_creator(model)  # type: ignore[method-assign]
     agent._create_agent()
@@ -45,7 +47,7 @@ def human_texts(messages) -> list[str]:
     return [m.text for m in messages if m.type == "human"]
 
 
-def http_client(agent: Tzara):
+def http_client(agent: Sia):
     """The httpx client behind an Ollama-backed agent."""
     assert isinstance(agent._chat_model, ChatOllama)
     return agent._chat_model._client._client
@@ -61,13 +63,13 @@ def tool_description(tool) -> str:
 
 class TestConstruction:
     def test_uses_the_configured_model_by_default(self):
-        assert Tzara(config=TzaraConfig(model="ollama:llama3.1:8b")).model == "ollama:llama3.1:8b"
+        assert Sia(config=SiaConfig(model="ollama:llama3.1:8b")).model == "ollama:llama3.1:8b"
 
     def test_explicit_model_overrides_the_config(self):
-        assert Tzara(model="ollama:mistral").model == "ollama:mistral"
+        assert Sia(model="ollama:mistral").model == "ollama:mistral"
 
     def test_silences_the_beta_streaming_warning(self):
-        Tzara()
+        Sia()
         assert any(
             action == "ignore" and category is LangChainBetaWarning
             for action, _, category, _, _ in warnings.filters
@@ -114,13 +116,13 @@ class TestWarmUp:
 
 class TestCancellation:
     def test_cancel_closes_the_http_connection(self):
-        agent = Tzara(model="ollama:qwen3:8b")
+        agent = Sia(model="ollama:qwen3:8b")
         assert not http_client(agent).is_closed
         agent.cancel()
         assert http_client(agent).is_closed
 
     def test_interrupt_leaves_a_working_agent_with_a_fresh_client(self):
-        agent = Tzara(model="ollama:qwen3:8b")
+        agent = Sia(model="ollama:qwen3:8b")
         old_model, old_client = agent._chat_model, http_client(agent)
         agent.interrupt()
         assert old_client.is_closed
@@ -155,9 +157,9 @@ class TestPromptSentToTheModel:
         total = sum(len(tool_description(tool)) for tool in seen.bound_tools)
         assert total < TOOL_DESCRIPTION_BUDGET
 
-    def test_system_prompt_has_tzaras_persona_and_not_the_coding_agent_default(self, seen):
+    def test_system_prompt_has_sias_persona_and_not_the_coding_agent_default(self, seen):
         system_prompt = seen.seen_messages[0][0].text
-        assert TzaraConfig().prompts.rendered_system() in system_prompt
+        assert SiaConfig().prompts.rendered_system() in system_prompt
         assert "You are a deep agent" not in system_prompt
         assert "Filesystem" not in system_prompt
 
@@ -204,7 +206,7 @@ class TestMemory:
 
     def test_memory_is_exposed(self):
         memory = ConversationMemory()
-        assert Tzara(memory=memory).memory is memory
+        assert Sia(memory=memory).memory is memory
 
     def test_agents_without_shared_memory_do_not_share_history(self):
         first, _ = agent_with_fake_model("reply")
@@ -218,8 +220,8 @@ class TestSummaryOutputIsNotShown:
     """The agent summarizes old turns by calling the same model mid-turn."""
 
     def test_the_summary_is_not_streamed_into_the_reply(self):
-        config = TzaraConfig()
-        agent = Tzara(config=config)
+        config = SiaConfig()
+        agent = Sia(config=config)
         # A tiny context budget, so a few long turns trigger summarization.
         model = PromptAwareFakeModel(
             messages=iter(()), bound_tools=[], seen_messages=[], profile={"max_input_tokens": 400}
@@ -235,15 +237,15 @@ class TestSummaryOutputIsNotShown:
         assert PromptAwareFakeModel.SUMMARY not in "".join(replies)
 
     def test_the_summary_is_logged(self, caplog):
-        config = TzaraConfig()
-        agent = Tzara(config=config)
+        config = SiaConfig()
+        agent = Sia(config=config)
         model = PromptAwareFakeModel(
             messages=iter(()), bound_tools=[], seen_messages=[], profile={"max_input_tokens": 400}
         )
         agent._factory.create = fake_creator(model)  # type: ignore[method-assign]
         agent._create_agent()
 
-        with caplog.at_level(logging.INFO, logger="tzara"):
+        with caplog.at_level(logging.INFO, logger="sia"):
             for number in range(1, 5):
                 list(agent.handle(f"turn {number}: " + "word " * 200))
         assert "history summarized" in caplog.text
@@ -252,7 +254,7 @@ class TestSummaryOutputIsNotShown:
 class TestLogging:
     def test_turns_are_logged_without_their_text(self, caplog):
         agent, _ = agent_with_fake_model("a reply with a secret")
-        with caplog.at_level(logging.INFO, logger="tzara"):
+        with caplog.at_level(logging.INFO, logger="sia"):
             list(agent.handle("my password is hunter2"))
 
         text = caplog.text
@@ -263,13 +265,13 @@ class TestLogging:
 
     def test_message_text_is_logged_at_debug_level_only(self, caplog):
         agent, _ = agent_with_fake_model("reply")
-        with caplog.at_level(logging.DEBUG, logger="tzara"):
+        with caplog.at_level(logging.DEBUG, logger="sia"):
             list(agent.handle("hello there"))
         assert "user message: hello there" in caplog.text
 
     def test_a_turn_closed_early_is_logged_as_cancelled(self, caplog):
         agent, _ = agent_with_fake_model("one two three four")
-        with caplog.at_level(logging.INFO, logger="tzara"):
+        with caplog.at_level(logging.INFO, logger="sia"):
             replies = agent.handle("hi")
             next(replies)
             replies.close()
@@ -289,7 +291,7 @@ class TestLogging:
         agent._agent = SimpleNamespace(  # type: ignore[assignment]
             stream_events=lambda *_a, **_k: BrokenStream()
         )
-        with caplog.at_level(logging.INFO, logger="tzara"), pytest.raises(ConnectionError):
+        with caplog.at_level(logging.INFO, logger="sia"), pytest.raises(ConnectionError):
             list(agent.handle("hi"))
         assert "turn failed" in caplog.text
 
@@ -309,7 +311,7 @@ class TestLogging:
         agent._agent = SimpleNamespace(  # type: ignore[assignment]
             stream_events=lambda *_a, **_k: StreamKilledByCancel()
         )
-        with caplog.at_level(logging.INFO, logger="tzara"), pytest.raises(ConnectionError):
+        with caplog.at_level(logging.INFO, logger="sia"), pytest.raises(ConnectionError):
             list(agent.handle("hi"))
         assert "turn cancelled" in caplog.text
         assert "turn failed" not in caplog.text
@@ -317,13 +319,13 @@ class TestLogging:
     def test_the_cancelled_flag_does_not_leak_into_the_next_turn(self, caplog):
         agent, _ = agent_with_fake_model("first", "second")
         agent.cancel()
-        with caplog.at_level(logging.INFO, logger="tzara"):
+        with caplog.at_level(logging.INFO, logger="sia"):
             list(agent.handle("hi"))
         assert "turn completed" in caplog.text
 
     def test_loading_and_interrupting_are_logged(self, caplog):
         agent, _ = agent_with_fake_model("warm")
-        with caplog.at_level(logging.INFO, logger="tzara"):
+        with caplog.at_level(logging.INFO, logger="sia"):
             agent.warm_up()
             agent.interrupt()
         assert "loaded in" in caplog.text
@@ -332,12 +334,12 @@ class TestLogging:
 
 class TestRenaming:
     def test_the_assistants_name_is_what_the_model_is_told(self):
-        prompts = replace(TzaraConfig().prompts, assistant_name="Jarvis")
+        prompts = replace(SiaConfig().prompts, assistant_name="Jarvis")
         agent, model = agent_with_fake_model(prompts=prompts)
         list(agent.handle("who are you?"))
         system_prompt = model.seen_messages[0][0].text
         assert "You are Jarvis," in system_prompt
-        assert "You are Tzara" not in system_prompt
+        assert "You are Sia" not in system_prompt
 
 
 class TestHistory:
@@ -425,7 +427,7 @@ class TestClosedConnection:
         assert agent._connection_closed is False
 
     def test_a_connection_closed_by_anything_else_is_noticed_and_replaced(self):
-        agent = Tzara(config=TzaraConfig())  # a real Ollama client; nothing is sent
+        agent = Sia(config=SiaConfig())  # a real Ollama client; nothing is sent
         http_client(agent).close()  # closed without cancel(), as nothing flagged it
         assert agent._factory.is_closed(agent._chat_model)
         agent._reopen_if_closed()
@@ -436,3 +438,127 @@ class TestClosedConnection:
         from helpers import RecordingFakeModel
 
         assert ModelFactory.is_closed(RecordingFakeModel.replying("x")) is False
+
+
+class TestHiStaysFast:
+    """A plain "hi" must stay quick, whatever apps are connected.
+
+    A local model reads the prompt at about 250 tokens a second and Ollama caches only its start,
+    so the size of the system prompt and the tool definitions IS the time to the first word. With
+    Microsoft 365 connected (hundreds of tools, long argument lists) "hi" took over a minute.
+    """
+
+    #: Characters of system prompt and tool definitions (about four to a token).
+    BASE_BUDGET = 6_500
+    WITH_APPS_EXTRA = 14_500
+
+    @staticmethod
+    def prompt_size(agent, model) -> int:
+        from langchain_core.utils.function_calling import convert_to_openai_tool
+
+        system = model.seen_messages[0][0].text
+        tools = [json.dumps(convert_to_openai_tool(tool)) for tool in model.bound_tools]
+        return len(system) + sum(len(text) for text in tools)
+
+    def test_hi_with_no_apps_is_small(self):
+        agent, model = agent_with_fake_model()
+        assert "".join(agent.handle("hi"))
+        assert self.prompt_size(agent, model) < self.BASE_BUDGET
+
+    def test_hi_with_a_huge_app_connected_is_barely_bigger(self):
+        """A stand-in for Microsoft 365: 150 tools, each with 30 arguments and long notes."""
+        from mcp.types import Tool, ToolAnnotations
+
+        from sia.mcp import McpServerConfig, ServerStatus
+
+        class HugeApp:
+            """What the agent asks of a connected app, without starting anything."""
+
+            settings = SiaConfig().mcp
+            servers = (McpServerConfig("huge", "x"),)
+
+            def __init__(self) -> None:
+                note = "It is described at length. " * 20
+                self._tools = [
+                    Tool(
+                        name=f"thing_{number}",
+                        description=f"Does thing number {number}. {note}",
+                        input_schema={
+                            "type": "object",
+                            "title": "Arguments",
+                            "properties": {
+                                f"field_{k}": {"type": "string", "title": "F", "description": note}
+                                for k in range(30)
+                            },
+                        },
+                        annotations=ToolAnnotations(read_only_hint=True),
+                    )
+                    for number in range(150)
+                ]
+
+            _status = None
+
+            def status(self):
+                if self._status is None:
+                    self._status = [ServerStatus("huge", connected=True)]
+                return self._status
+
+            def tools(self, _server):
+                return self._tools
+
+        from langchain_core.utils.function_calling import convert_to_openai_tool
+
+        from sia.mcp import McpTools
+
+        config = SiaConfig()
+        app = HugeApp()
+        tools = McpTools.create(app, list(app.servers), config.mcp, config.prompts)  # type: ignore[arg-type]
+        assert tools  # something is given...
+        assert len(tools) < 150  # ...but not all 150: they would not fit the prompt
+        assert len(app.status()[0].hidden) == 150 - len(tools)  # and each left out is accounted for
+        with_apps = sum(len(json.dumps(convert_to_openai_tool(tool))) for tool in tools)
+        assert with_apps < self.WITH_APPS_EXTRA
+
+
+class TestAnEmptyReplyIsNeverSilent:
+    """The model sometimes returns nothing; the chat used to delete the bubble and lose the turn."""
+
+    class EmptyThenText(RecordingFakeModel):
+        """Gives no words the first ``empty_times`` times it is asked, then an answer."""
+
+        asked: int = 0
+        empty_times: int = 1
+
+        def _generate(self, messages, *args, **kwargs):
+            from langchain_core.messages import AIMessage
+            from langchain_core.outputs import ChatGeneration, ChatResult
+
+            self.asked += 1
+            text = "" if self.asked <= self.empty_times else "Here you go."
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
+
+        def _stream(self, messages, *args, **kwargs):
+            from langchain_core.messages import AIMessageChunk
+            from langchain_core.outputs import ChatGenerationChunk
+
+            self.asked += 1
+            text = "" if self.asked <= self.empty_times else "Here you go."
+            yield ChatGenerationChunk(message=AIMessageChunk(content=text))
+
+    def test_an_empty_answer_is_asked_for_again_once(self):
+        agent = Sia(config=SiaConfig())
+        model = self.EmptyThenText(messages=iter([]))
+        agent._factory.create = fake_creator(model)  # type: ignore[method-assign]
+        agent._create_agent()
+        assert "".join(agent.handle("hello there")) == "Here you go."
+        assert model.asked == 2
+
+    def test_an_answer_that_stays_empty_is_replaced_by_a_sentence_that_is_also_remembered(self):
+        agent = Sia(config=SiaConfig())
+        model = self.EmptyThenText(messages=iter([]), empty_times=99)
+        agent._factory.create = fake_creator(model)  # type: ignore[method-assign]
+        agent._create_agent()
+        reply = "".join(agent.handle("hello there"))
+        sentence = SiaConfig().prompts.empty_reply
+        assert reply == sentence
+        assert agent.history()[-1].text == sentence  # so reopening the chat still shows it

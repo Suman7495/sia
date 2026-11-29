@@ -7,19 +7,19 @@ from pathlib import Path
 import pytest
 
 from helpers import FakeAgent, ScriptedConsole, personal_memory
-from tzara.agent.memory import ConversationMemory
-from tzara.cli.run import TzaraCLI
-from tzara.config import TzaraConfig
+from sia.agent.memory import ConversationMemory
+from sia.cli.run import SiaCLI
+from sia.config import SiaConfig
 
-GOODBYE = TzaraConfig().cli.goodbye
-BANNER = TzaraConfig().cli.banner
+GOODBYE = SiaConfig().cli.goodbye
+BANNER = SiaConfig().cli.banner
 
 
 def make_cli(script, agent_class=None, **cli_options):
     """Build a CLI wired to a scripted console and a fake agent class."""
     agent_class = agent_class or FakeAgent.reset()
     console = ScriptedConsole(script)
-    cli = TzaraCLI(config=TzaraConfig(), console=console, agent_factory=agent_class, **cli_options)
+    cli = SiaCLI(config=SiaConfig(), console=console, agent_factory=agent_class, **cli_options)
     return cli, console, agent_class
 
 
@@ -34,7 +34,7 @@ class TestStartup:
     def test_uses_the_configured_model(self):
         cli, _, agents = make_cli([])
         cli.run()
-        assert agents.created[0].model == TzaraConfig().model
+        assert agents.created[0].model == SiaConfig().model
 
     def test_load_failure_warns_but_still_starts_the_chat(self):
         agents = FakeAgent.reset()
@@ -71,7 +71,7 @@ class TestChat:
         cli.run()
 
         assert agents.created[0].messages == ["hello"]
-        assert "Tzara: Hello there" in console.output
+        assert "Sia: Hello there" in console.output
 
     def test_blank_lines_are_ignored(self):
         cli, _, agents = make_cli(["", "   ", "hi"])
@@ -166,7 +166,7 @@ class TestModelSwitching:
         agents.warm_up_error = ConnectionError("model not found")
         cli.switch_model("ollama:missing")
 
-        assert cli.current_model == TzaraConfig().model
+        assert cli.current_model == SiaConfig().model
         assert "Could not switch to ollama:missing" in console.output
         assert "model not found" in console.output
 
@@ -178,7 +178,7 @@ class TestModelSwitching:
         agents.warm_up_error = KeyboardInterrupt()
         cli.switch_model("ollama:mistral")
 
-        assert cli.current_model == TzaraConfig().model
+        assert cli.current_model == SiaConfig().model
         assert "Cancelled." in console.output
 
     def test_current_model_command_after_a_switch(self):
@@ -195,7 +195,7 @@ class TestConversationMemory:
         cli.run()
 
         assert memory.thread_id != before
-        assert TzaraConfig().cli.new_conversation in console.output
+        assert SiaConfig().cli.new_conversation in console.output
 
     def test_every_agent_shares_the_same_memory_so_history_survives_a_switch(self):
         memory = ConversationMemory()
@@ -213,7 +213,7 @@ class TestConversationMemory:
 
     def test_new_conversation_is_logged(self, caplog):
         cli, _, _ = make_cli(["/new"])
-        with caplog.at_level(logging.INFO, logger="tzara"):
+        with caplog.at_level(logging.INFO, logger="sia"):
             cli.run()
         assert "new conversation started" in caplog.text
 
@@ -223,7 +223,7 @@ class TestErrorReporting:
         agents = FakeAgent.reset()
         agents.handle_hook = lambda _text: (_ for _ in ()).throw(RuntimeError("model exploded"))
         cli, _, _ = make_cli(["hi"], agents)
-        with caplog.at_level(logging.ERROR, logger="tzara"):
+        with caplog.at_level(logging.ERROR, logger="sia"):
             cli.run()
 
         record = next(r for r in caplog.records if r.levelno == logging.ERROR)
@@ -233,7 +233,7 @@ class TestErrorReporting:
     def test_the_log_location_is_mentioned_when_there_is_one(self):
         agents = FakeAgent.reset()
         agents.handle_hook = lambda _text: (_ for _ in ()).throw(RuntimeError("model exploded"))
-        log_file = Path("/var/log/tzara.log")  # short, so the console does not wrap it
+        log_file = Path("/var/log/sia.log")  # short, so the console does not wrap it
         cli, console, _ = make_cli(["hi"], agents, log_path=log_file)
         cli.run()
 
@@ -247,13 +247,13 @@ class TestErrorReporting:
         cli.run()
 
         assert "model exploded" in console.output
-        assert "log" not in console.output.lower().replace("Tzara: Goodbye.", "")
+        assert "log" not in console.output.lower().replace("Sia: Goodbye.", "")
 
     def test_load_failures_and_switch_failures_are_logged_too(self, caplog):
         agents = FakeAgent.reset()
         agents.warm_up_error = ConnectionError("ollama is not running")
         cli, _, _ = make_cli(["/set-model ollama:mistral"], agents)
-        with caplog.at_level(logging.ERROR, logger="tzara"):
+        with caplog.at_level(logging.ERROR, logger="sia"):
             cli.run()
 
         labels = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
@@ -264,7 +264,7 @@ class TestErrorReporting:
         agents = FakeAgent.reset()
         agents.handle_hook = lambda _text: (_ for _ in ()).throw(KeyboardInterrupt())
         cli, _, _ = make_cli(["hi"], agents)
-        with caplog.at_level(logging.ERROR, logger="tzara"):
+        with caplog.at_level(logging.ERROR, logger="sia"):
             cli.run()
         assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
@@ -272,7 +272,7 @@ class TestErrorReporting:
 class TestSigint:
     def test_handler_cancels_the_request_then_raises(self):
         agent = FakeAgent()
-        with TzaraCLI._sigint_cancels(agent):  # type: ignore[arg-type]
+        with SiaCLI._sigint_cancels(agent):  # type: ignore[arg-type]
             handler = signal.getsignal(signal.SIGINT)
             assert callable(handler)
             with pytest.raises(KeyboardInterrupt):
@@ -281,13 +281,13 @@ class TestSigint:
 
     def test_previous_handler_is_restored(self):
         before = signal.getsignal(signal.SIGINT)
-        with TzaraCLI._sigint_cancels(FakeAgent()):  # type: ignore[arg-type]
+        with SiaCLI._sigint_cancels(FakeAgent()):  # type: ignore[arg-type]
             assert signal.getsignal(signal.SIGINT) is not before
         assert signal.getsignal(signal.SIGINT) is before
 
     def test_previous_handler_is_restored_after_an_error(self):
         before = signal.getsignal(signal.SIGINT)
-        with pytest.raises(RuntimeError), TzaraCLI._sigint_cancels(FakeAgent()):  # type: ignore[arg-type]
+        with pytest.raises(RuntimeError), SiaCLI._sigint_cancels(FakeAgent()):  # type: ignore[arg-type]
             raise RuntimeError
         assert signal.getsignal(signal.SIGINT) is before
 
@@ -296,7 +296,7 @@ class TestSigint:
         agent = FakeAgent()
         with (
             pytest.raises(KeyboardInterrupt),
-            TzaraCLI._sigint_cancels(agent),  # type: ignore[arg-type]
+            SiaCLI._sigint_cancels(agent),  # type: ignore[arg-type]
         ):
             os.kill(os.getpid(), signal.SIGINT)
         assert agent.events == ["cancel"]
@@ -308,7 +308,7 @@ class TestSigint:
 
         def worker():
             before = signal.getsignal(signal.SIGINT)
-            with TzaraCLI._sigint_cancels(FakeAgent()):  # type: ignore[arg-type]
+            with SiaCLI._sigint_cancels(FakeAgent()):  # type: ignore[arg-type]
                 results.append(signal.getsignal(signal.SIGINT) is before)
 
         thread = threading.Thread(target=worker)
@@ -338,12 +338,12 @@ class TestMemoryCommands:
     def test_memory_says_when_it_is_empty(self):
         cli, console, _ = make_cli(["/memory"], personal=self.personal())
         cli.run()
-        assert TzaraConfig().cli.memory_empty in console.output
+        assert SiaConfig().cli.memory_empty in console.output
 
     def test_memory_says_when_it_is_turned_off(self):
         cli, console, _ = make_cli(["/memory"])
         cli.run()
-        assert TzaraConfig().cli.memory_off in console.output
+        assert SiaConfig().cli.memory_off in console.output
 
     def test_erase_memory_forgets_facts_conversations_and_this_conversation(self):
         personal = self.personal("The user likes tea.")
@@ -353,12 +353,12 @@ class TestMemoryCommands:
         cli.run()
         assert personal.facts.count() == 0 and personal.log.count() == 0
         assert conversation.conversation_id is None
-        assert TzaraConfig().cli.memory_erased in console.output
+        assert SiaConfig().cli.memory_erased in console.output
 
     def test_erase_memory_without_a_memory_still_starts_afresh(self):
         cli, console, _ = make_cli(["/erase-memory yes"])
         cli.run()
-        assert TzaraConfig().cli.memory_erased in console.output
+        assert SiaConfig().cli.memory_erased in console.output
 
     def test_agents_are_given_the_memory(self):
         personal = self.personal()

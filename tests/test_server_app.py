@@ -15,11 +15,11 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from helpers import StreamingFakeAgent, personal_memory
-from tzara.agent.memory import ConversationMemory, HistoryMessage
-from tzara.config import ServerSettings, TzaraConfig
-from tzara.server.app import ShutdownAwareServer, TzaraServer
-from tzara.server.files import ServerInfo, ServerInfoFile
-from tzara.server.service import ChatService, DoneEvent, ServiceState
+from sia.agent.memory import ConversationMemory, HistoryMessage
+from sia.config import ServerSettings, SiaConfig
+from sia.server.app import ShutdownAwareServer, SiaServer
+from sia.server.files import ServerInfo, ServerInfoFile
+from sia.server.service import ChatService, DoneEvent, ServiceState
 
 PORT = 8927
 BASE = f"http://127.0.0.1:{PORT}"
@@ -61,10 +61,10 @@ def build_fixture(agents, tmp_path):
     clients = []
 
     def factory(*, started=True, settings=None, info_file=None, memory=None):
-        service = ChatService(TzaraConfig(), agent_factory=agents, memory=memory)
+        service = ChatService(SiaConfig(), agent_factory=agents, memory=memory)
         if started:
             service.start()
-        server = TzaraServer(service, TOKEN, settings or ServerSettings(port=PORT), info_file)
+        server = SiaServer(service, TOKEN, settings or ServerSettings(port=PORT), info_file)
         client = TestClient(server.app, base_url=BASE)
         client.__enter__()  # runs the lifespan
         clients.append(client)
@@ -181,8 +181,8 @@ class TestStatusAndModels:
         client, _, _ = build()
         assert client.get("/v1/status", headers=AUTH).json() == {
             "state": "ready",
-            "model": TzaraConfig().model,
-            "name": "Tzara",
+            "model": SiaConfig().model,
+            "name": "Sia",
             "busy": False,
             "error": None,
         }
@@ -207,8 +207,9 @@ class TestStatusAndModels:
         assert ollama[0] == {
             "id": "ollama:qwen3:8b",
             "description": "Qwen3 8B (default, fast, reliable tools, local)",
+            "need": "ready",
         }
-        assert all(set(model) == {"id", "description"} for model in ollama)
+        assert all(set(model) == {"id", "description", "need"} for model in ollama)
 
 
 class TestScreenContext:
@@ -218,6 +219,24 @@ class TestScreenContext:
         assert client.post("/v1/chat", headers=AUTH, json=body).status_code == 200
         context = agents.created[0].contexts[0]
         assert (context.app, context.selection, context.window) == ("Notes", "hola", "")
+
+    def test_the_focus_and_the_texts_reach_the_agent(self, build, agents):
+        client, _, _ = build()
+        context = {
+            "app": "Outlook",
+            "bundle": "com.microsoft.Outlook",
+            "focus": 'text area "Message body"',
+            "typing": "Hi Anna",
+            "visible": "From: Anna",
+        }
+        client.post("/v1/chat", headers=AUTH, json={"message": "reply", "context": context})
+        got = agents.created[0].contexts[0]
+        assert (got.bundle, got.focus, got.typing, got.visible) == (
+            "com.microsoft.Outlook",
+            'text area "Message body"',
+            "Hi Anna",
+            "From: Anna",
+        )
 
     def test_a_message_without_context_has_none(self, build, agents):
         client, _, _ = build()
@@ -367,7 +386,7 @@ class TestSetModel:
     def test_a_name_without_a_provider_is_rejected(self, build):
         client, service, _ = build()
         assert self.put(client, "mistral").status_code == 422
-        assert service.model == TzaraConfig().model
+        assert service.model == SiaConfig().model
 
     def test_a_model_that_cannot_be_loaded_is_a_502_and_keeps_the_old_one(self, build, agents):
         client, service, _ = build()
@@ -377,7 +396,7 @@ class TestSetModel:
         assert response.status_code == 502
         assert "ollama:missing" in response.json()["detail"]
         assert "model not found" in response.json()["detail"]
-        assert service.model == TzaraConfig().model
+        assert service.model == SiaConfig().model
 
     def test_409_while_a_reply_is_being_written(self, build, agents):
         agents.reply_gate = threading.Event()
@@ -394,7 +413,7 @@ class TestConversation:
         client, _, _ = build()
         response = client.get("/v1/conversation", headers=AUTH)
         assert response.status_code == 200
-        assert response.json() == {"messages": []}
+        assert response.json() == {"id": None, "messages": []}
 
     def test_returns_what_was_said_in_order(self, build, agents):
         agents.conversation = [
@@ -403,10 +422,11 @@ class TestConversation:
         ]
         client, _, _ = build()
         assert client.get("/v1/conversation", headers=AUTH).json() == {
+            "id": None,
             "messages": [
                 {"role": "user", "text": "What is 6 * 7?"},
                 {"role": "assistant", "text": "42"},
-            ]
+            ],
         }
 
     def test_can_be_read_while_a_reply_is_being_written(self, build, agents):
@@ -436,7 +456,7 @@ class TestSetName:
         response = self.put(client, name)
         assert response.status_code == 422
         assert "1 to 40 characters" in response.json()["detail"]
-        assert service.name == "Tzara"
+        assert service.name == "Sia"
 
     def test_a_missing_name_is_a_422(self, build):
         client, _, _ = build()
@@ -456,7 +476,7 @@ class TestSetName:
         response = self.put(client, "Jarvis")
         assert response.status_code == 502
         assert "model went away" in response.json()["detail"]
-        assert service.name == "Tzara"
+        assert service.name == "Sia"
 
 
 class TestLifespan:
@@ -472,9 +492,9 @@ class TestLifespan:
 
     def test_publishes_and_then_removes_the_servers_address(self, agents, tmp_path):
         info_file = ServerInfoFile(tmp_path / "server.json")
-        service = ChatService(TzaraConfig(), agent_factory=agents)
+        service = ChatService(SiaConfig(), agent_factory=agents)
         service.start()
-        server = TzaraServer(service, TOKEN, ServerSettings(port=PORT), info_file)
+        server = SiaServer(service, TOKEN, ServerSettings(port=PORT), info_file)
 
         with TestClient(server.app, base_url=BASE):
             info = info_file.read()
@@ -485,20 +505,20 @@ class TestLifespan:
     def test_leaves_another_servers_record_in_place_on_exit(self, agents, tmp_path):
         """A server that failed to bind its port must not erase the one that did."""
         info_file = ServerInfoFile(tmp_path / "server.json")
-        service = ChatService(TzaraConfig(), agent_factory=agents)
+        service = ChatService(SiaConfig(), agent_factory=agents)
         service.start()
-        server = TzaraServer(service, TOKEN, ServerSettings(port=PORT), info_file)
+        server = SiaServer(service, TOKEN, ServerSettings(port=PORT), info_file)
 
         with TestClient(server.app, base_url=BASE):
             info_file.write(ServerInfo("127.0.0.1", PORT, 1))  # someone else took over
         assert info_file.read() == ServerInfo("127.0.0.1", PORT, 1)
 
     def test_closes_the_service_on_shutdown(self, agents, monkeypatch):
-        service = ChatService(TzaraConfig(), agent_factory=agents)
+        service = ChatService(SiaConfig(), agent_factory=agents)
         service.start()
         closed = []
         monkeypatch.setattr(service, "close", lambda: closed.append(True))
-        with TestClient(TzaraServer(service, TOKEN, ServerSettings(port=PORT)).app, base_url=BASE):
+        with TestClient(SiaServer(service, TOKEN, ServerSettings(port=PORT)).app, base_url=BASE):
             assert closed == []
         assert closed == [True]
 
@@ -517,9 +537,9 @@ def start_live_fixture(agents):
     def start(**setting_overrides):
         port = free_port()
         settings = ServerSettings(port=port, **setting_overrides)
-        service = ChatService(TzaraConfig(), agent_factory=agents)
+        service = ChatService(SiaConfig(), agent_factory=agents)
         service.start()
-        app = TzaraServer(service, TOKEN, settings).app
+        app = SiaServer(service, TOKEN, settings).app
         config = uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, access_log=False)
         server = ShutdownAwareServer(config, service)
         thread = threading.Thread(target=server.run, daemon=True)
@@ -604,7 +624,7 @@ class TestOverRealHttp:
         assert parse_events(body)[-1][0] == "done"
 
     def test_a_server_told_to_exit_mid_reply_shuts_down_promptly(self, live, agents):
-        """So `tzara stop` does not wait out uvicorn's grace period."""
+        """So `sia stop` does not wait out uvicorn's grace period."""
         base, service, server, thread = live
         agents.reply_gate = threading.Event()
         with httpx.stream("POST", f"{base}/v1/chat", headers=AUTH, json={"message": "hi"}) as r:
@@ -615,7 +635,7 @@ class TestOverRealHttp:
             server.handle_exit(signal.SIGTERM, None)
             thread.join(10)
         assert not thread.is_alive()
-        assert time.monotonic() - started < TzaraServer.GRACEFUL_SHUTDOWN_SECONDS
+        assert time.monotonic() - started < SiaServer.GRACEFUL_SHUTDOWN_SECONDS
         assert "cancel" in agents.created[0].events
 
 
@@ -668,11 +688,11 @@ class TestExitHandling:
         port = free_port()
         environment = {
             **os.environ,
-            "TZARA_SERVER_PORT": str(port),
-            "TZARA_DATA_DIR": str(tmp_path / "data"),
-            "TZARA_LOG_FILE": str(tmp_path / "tzara.log"),
+            "SIA_SERVER_PORT": str(port),
+            "SIA_DATA_DIR": str(tmp_path / "data"),
+            "SIA_LOG_FILE": str(tmp_path / "sia.log"),
         }
-        process = subprocess.Popen([sys.executable, "-m", "tzara", "serve"], env=environment)
+        process = subprocess.Popen([sys.executable, "-m", "sia", "serve"], env=environment)
         try:
             wait_until(
                 lambda: (
@@ -706,9 +726,9 @@ class TestServe:
             captured["service"] = self._service
 
         monkeypatch.setattr(ShutdownAwareServer, "run", fake_run)
-        config = TzaraConfig(server=ServerSettings(port=9321, data_dir=tmp_path))
+        config = SiaConfig(server=ServerSettings(port=9321, data_dir=tmp_path))
 
-        TzaraServer.serve(config)
+        SiaServer.serve(config)
 
         uvicorn_config = captured["config"]
         assert uvicorn_config.host == "127.0.0.1"
@@ -723,7 +743,7 @@ class TestServe:
         monkeypatch.setattr(
             ShutdownAwareServer, "run", lambda self: captured.update(service=self._service)
         )
-        TzaraServer.serve(TzaraConfig(server=ServerSettings(port=9322, data_dir=tmp_path)))
+        SiaServer.serve(SiaConfig(server=ServerSettings(port=9322, data_dir=tmp_path)))
         assert captured["service"].name == "Jarvis"
 
     def test_ignores_a_saved_name_that_is_too_long(self, tmp_path, monkeypatch):
@@ -732,15 +752,15 @@ class TestServe:
         monkeypatch.setattr(
             ShutdownAwareServer, "run", lambda self: captured.update(service=self._service)
         )
-        TzaraServer.serve(TzaraConfig(server=ServerSettings(port=9323, data_dir=tmp_path)))
-        assert captured["service"].name == "Tzara"
+        SiaServer.serve(SiaConfig(server=ServerSettings(port=9323, data_dir=tmp_path)))
+        assert captured["service"].name == "Sia"
 
     def test_a_rename_is_saved_for_next_time(self, tmp_path, monkeypatch):
         captured: dict[str, Any] = {}
         monkeypatch.setattr(
             ShutdownAwareServer, "run", lambda self: captured.update(service=self._service)
         )
-        TzaraServer.serve(TzaraConfig(server=ServerSettings(port=9324, data_dir=tmp_path)))
+        SiaServer.serve(SiaConfig(server=ServerSettings(port=9324, data_dir=tmp_path)))
         service = captured["service"]
         service._agent_factory = StreamingFakeAgent.isolated()
         service.start()
@@ -771,9 +791,9 @@ class TestMemoryEndpoints:
         return memory
 
     def build_with(self, agents, personal):
-        service = ChatService(TzaraConfig(), agent_factory=agents, personal=personal)
+        service = ChatService(SiaConfig(), agent_factory=agents, personal=personal)
         service.start()
-        server = TzaraServer(service, TOKEN, ServerSettings(port=PORT))
+        server = SiaServer(service, TOKEN, ServerSettings(port=PORT))
         client = TestClient(server.app, base_url=BASE)
         client.__enter__()
         return client, service
@@ -826,12 +846,12 @@ class TestMemoryEndpoints:
 
 class TestWakeEndpoint:
     def test_answers_at_once_and_says_whether_it_is_waking(self, agents):
-        from tzara.config import ServerSettings
+        from sia.config import ServerSettings
 
-        config = TzaraConfig(server=ServerSettings(port=PORT, wake_after_seconds=0))
+        config = SiaConfig(server=ServerSettings(port=PORT, wake_after_seconds=0))
         service = ChatService(config, agent_factory=agents)
         service.start()
-        client = TestClient(TzaraServer(service, TOKEN, config.server).app, base_url=BASE)
+        client = TestClient(SiaServer(service, TOKEN, config.server).app, base_url=BASE)
         client.__enter__()
         response = client.post("/v1/wake", headers=AUTH)
         assert response.status_code == 202 and response.json() == {"waking": True}
@@ -843,3 +863,144 @@ class TestWakeEndpoint:
     def test_needs_the_token(self, build):
         client, _, _ = build()
         assert client.post("/v1/wake").status_code == 401
+
+
+class TestWriting:
+    def test_the_text_comes_back_with_what_it_replaces(self, build, agents):
+        client, _, _ = build()
+        agents.writes.clear()
+        reply = client.post("/v1/write", json={"app": "Slack", "field": "hi"}, headers=AUTH)
+        assert reply.status_code == 200
+        assert reply.json() == {
+            "text": "Sounds good!",
+            "mode": "reply",
+            "place": "chat",
+            "replaces": "nothing",
+            "changed": True,
+        }
+        assert agents.writes[0].app == "Slack"
+
+    def test_it_needs_the_token(self, build):
+        client, _, _ = build()
+        assert client.post("/v1/write", json={}).status_code == 401
+
+    def test_it_is_refused_while_a_reply_is_written(self, build, agents):
+
+        client, service, _ = build()
+        assert service._lock.acquire(blocking=False)
+        try:
+            assert client.post("/v1/write", json={}, headers=AUTH).status_code == 409
+        finally:
+            service._lock.release()
+
+
+class TestCarryingOnAConversation:
+    def test_an_unknown_one_is_404_and_the_current_id_is_reported(self, build):
+        client, _, _ = build()
+        assert client.post("/v1/conversation/resume/999", headers=AUTH).status_code == 404
+        assert "id" in client.get("/v1/conversation", headers=AUTH).json()
+
+
+class TestTasks:
+    def test_they_are_listed_with_the_kinds_there_are(self, build):
+        client, _, _ = build()
+        body = client.get("/v1/tasks", headers=AUTH).json()
+        assert body["tasks"] == [] and body["approvals"] == []
+        assert {"leads", "market", "dataroom", "followups", "meeting"} <= set(body["kinds"])
+
+    def test_a_task_is_started_and_its_failure_is_shown(self, build):
+        client, _, _ = build()
+        started = client.post(
+            "/v1/tasks", headers=AUTH, json={"kind": "meeting", "request": "too short"}
+        )
+        assert started.status_code == 202 and started.json()["kind"] == "meeting"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            (task,) = client.get("/v1/tasks", headers=AUTH).json()["tasks"]
+            if task["status"] != "running":
+                break
+            time.sleep(0.02)
+        assert task["status"] == "failed" and task["error"]
+
+    def test_an_unknown_kind_is_a_404(self, build):
+        client, _, _ = build()
+        response = client.post("/v1/tasks", headers=AUTH, json={"kind": "dance", "request": "x"})
+        assert response.status_code == 404
+
+    def test_answers_and_stops_for_nothing_open_are_404(self, build):
+        client, _, _ = build()
+        assert client.post("/v1/approvals/9", headers=AUTH, json={"allow": True}).status_code == 404
+        assert client.post("/v1/tasks/9/stop", headers=AUTH).status_code == 404
+
+    def test_a_question_is_answered_through_the_server(self, build):
+        client, service, _ = build()
+        answers: list[bool] = []
+        thread = threading.Thread(
+            target=lambda: answers.append(
+                service._approvals.ask(1, "Send?", "detail", lambda: False)
+            )
+        )
+        thread.start()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            pending = client.get("/v1/tasks", headers=AUTH).json()["approvals"]
+            if pending:
+                break
+            time.sleep(0.02)
+        assert pending[0]["title"] == "Send?"
+        done = client.post(f"/v1/approvals/{pending[0]['id']}", headers=AUTH, json={"allow": True})
+        thread.join(3)
+        assert done.status_code == 204 and answers == [True]
+
+    def test_the_token_is_needed(self, build):
+        client, _, _ = build()
+        assert client.get("/v1/tasks").status_code == 401
+        assert client.post("/v1/tasks", json={"kind": "x", "request": "y"}).status_code == 401
+
+
+class TestDeleteModel:
+    def build_with_setup(self, agents, tmp_path, models):
+        import httpx
+
+        from sia.server.setup import KeyStore, ModelSetup
+
+        removed: list[str] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            if request.method == "DELETE":
+                name = json.loads(request.read())["model"]
+                if name in models:
+                    removed.append(name)
+                    return httpx.Response(200)
+                return httpx.Response(404)
+            return httpx.Response(200, json={"models": [{"name": m} for m in models]})
+
+        setup = ModelSetup(
+            KeyStore(tmp_path / "k"),
+            "http://ollama.test",
+            httpx.Client(transport=httpx.MockTransport(answer)),
+        )
+        service = ChatService(SiaConfig(), agent_factory=agents)
+        service.start()
+        client = TestClient(
+            SiaServer(service, TOKEN, ServerSettings(port=PORT), None, setup).app, base_url=BASE
+        )
+        client.__enter__()
+        return client, removed
+
+    def test_removes_a_model_that_is_not_in_use(self, agents, tmp_path):
+        client, removed = self.build_with_setup(agents, tmp_path, ["gemma3:4b"])
+        reply = client.post("/v1/models/delete", json={"model": "ollama:gemma3:4b"}, headers=AUTH)
+        assert reply.status_code == 200 and removed == ["gemma3:4b"]
+
+    def test_refuses_the_model_in_use(self, agents, tmp_path):
+        client, removed = self.build_with_setup(agents, tmp_path, ["qwen3:8b"])
+        current = SiaConfig().model
+        reply = client.post("/v1/models/delete", json={"model": current}, headers=AUTH)
+        assert reply.status_code == 409 and removed == []
+
+    def test_unknown_and_cloud_models(self, agents, tmp_path):
+        client, _ = self.build_with_setup(agents, tmp_path, [])
+        gone = client.post("/v1/models/delete", json={"model": "ollama:nope"}, headers=AUTH)
+        cloud = client.post("/v1/models/delete", json={"model": "openai:gpt-4o"}, headers=AUTH)
+        assert (gone.status_code, cloud.status_code) == (404, 422)

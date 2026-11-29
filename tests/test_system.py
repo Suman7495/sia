@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
-from tzara.config import ConfigError, SystemSettings, TzaraConfig
-from tzara.tools.system import (
+from sia.config import ConfigError, SiaConfig, SystemSettings
+from sia.tools.system import (
     AppOpener,
     ControlMedia,
     MediaController,
@@ -191,7 +191,7 @@ class TestSubprocessRunner:
 class TestTools:
     def test_each_tool_runs_and_returns_errors_as_text(self, tmp_path):
         runner = FakeRunner()
-        tools = {t.name: t for t in SystemTools.create(TzaraConfig(), runner, "darwin")}
+        tools = {t.name: t for t in SystemTools.create(SiaConfig(), runner, "darwin")}
         assert tools["open_app"].invoke({"name": "Notes"}) == "Opened Notes."
         assert "Opened" in tools["open_website"].invoke({"url": "https://example.com"})
         assert "Opened" in tools["open_path"].invoke({"path": str(tmp_path)})
@@ -202,25 +202,25 @@ class TestTools:
         assert tools["control_media"].invoke({"action": "volume"}).startswith("Error:")
 
     def test_the_descriptions_come_from_the_prompts(self):
-        prompts = replace(TzaraConfig().prompts, open_app_tool="custom")
-        tools = SystemTools.create(replace(TzaraConfig(), prompts=prompts), FakeRunner(), "darwin")
+        prompts = replace(SiaConfig().prompts, open_app_tool="custom")
+        tools = SystemTools.create(replace(SiaConfig(), prompts=prompts), FakeRunner(), "darwin")
         assert tools[0].description == "custom"
 
     def test_the_classes_are_the_expected_ones(self):
-        tools = SystemTools.create(TzaraConfig(), FakeRunner(), "darwin")
+        tools = SystemTools.create(SiaConfig(), FakeRunner(), "darwin")
         assert [type(t) for t in tools] == [OpenApp, OpenWebsite, OpenPath, ControlMedia]
 
     def test_none_when_off_or_not_a_mac(self):
-        off = replace(TzaraConfig(), system=SystemSettings(enabled=False))
+        off = replace(SiaConfig(), system=SystemSettings(enabled=False))
         assert SystemTools.create(off, FakeRunner(), "darwin") == []
-        assert SystemTools.create(TzaraConfig(), FakeRunner(), "linux") == []
+        assert SystemTools.create(SiaConfig(), FakeRunner(), "linux") == []
 
     def test_uses_a_real_runner_by_default(self):
-        assert len(SystemTools.create(TzaraConfig(), platform="darwin")) == 4
+        assert len(SystemTools.create(SiaConfig(), platform="darwin")) == 4
 
     def test_platform_defaults_to_the_current_one(self):
-        with patch("tzara.tools.system.sys.platform", "linux"):
-            assert SystemTools.create(TzaraConfig()) == []
+        with patch("sia.tools.system.sys.platform", "linux"):
+            assert SystemTools.create(SiaConfig()) == []
 
 
 class TestSettings:
@@ -231,8 +231,8 @@ class TestSettings:
             SystemSettings(max_name_chars=0)
 
     def test_env_can_turn_them_off(self):
-        assert TzaraConfig.from_env({"TZARA_SYSTEM_TOOLS": "false"}).system.enabled is False
-        assert TzaraConfig.from_env({}).system.enabled is True
+        assert SiaConfig.from_env({"SIA_SYSTEM_TOOLS": "false"}).system.enabled is False
+        assert SiaConfig.from_env({}).system.enabled is True
 
     def test_default_blocked_suffixes_are_lowercase_with_a_dot(self):
         assert all(s.startswith(".") and s == s.lower() for s in SystemSettings().blocked_suffixes)

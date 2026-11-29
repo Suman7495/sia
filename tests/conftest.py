@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from tzara.tools.web import DuckDuckGoBackend
+from sia.tools.web import DuckDuckGoBackend
 
 
 @pytest.fixture(autouse=True)

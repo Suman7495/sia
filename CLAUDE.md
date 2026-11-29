@@ -14,8 +14,8 @@ Tzara is a local-first personal AI agent built on LangChain's agent framework (`
 - **Tools**: web research, memory and Mac tools. No file tools, subagents or todo list: a personal assistant has
   no use for them, and each costs prompt text (and prompt text costs seconds, see "Speed rules").
 - **Context**: a short system prompt, summarization of old turns when the history nears the window.
-- **Not built**: approval gates for sensitive actions (LangChain `HumanInTheLoopMiddleware`; needed before any tool
-  can send, delete or shut down), subagents.
+- **Approvals** exist for background tasks (see "Background tasks"). **Not built**: approval gates for the *chat* agent's tools (LangChain
+  `HumanInTheLoopMiddleware`; needed before any chat tool can send, delete or shut down), subagents.
 
 ## Project Layout
 
@@ -33,6 +33,7 @@ src/tzara/
 │   ├── models.py    # ModelCatalog (known models) and ModelFactory (builds chat models)
 │   ├── routing.py   # QuestionRules, ResearchRouter: decide in code that a question needs the web
 │   ├── links.py     # TrustedLinks, LinkGuard: no link in a reply that the agent did not see
+├── jobs/            # Background tasks: JobRunner, Approvals, OutputFolder/XlsxWriter, kinds/ (leads, market, dataroom, followups, meeting)
 ├── paths.py         # DataLocation: where the token and server files live
 ├── memory/          # PersonalMemory: SQLite facts (FactStore) and conversation log (ConversationLog), FTS5 search
 ├── cli/
@@ -49,6 +50,7 @@ src/tzara/
 └── tools/
     ├── research.py    # research tool: Researcher, PassagePicker; sources.py: SourceAuthority
     ├── web.py         # read_webpage, DuckDuckGoBackend, PageReader, PageExtractor (trafilatura), StackExchange, UrlGuard
+    ├── jobs.py        # start_task: hands a long job to the JobRunner
     ├── system.py      # open_app, open_website, open_path, control_media (macOS)
     └── memory.py      # remember, forget, recall
 app/                 # macOS app (Swift package): hotkey, chat box, settings; see "macOS App" below
@@ -246,6 +248,94 @@ Three kinds, one SQLite file (`memory.db` in the data directory, created `0600` 
   keeps nothing. The launcher and the server open the memory, never `TzaraCLI` itself, so tests cannot touch a real file.
 - A small model sometimes says it forgot or remembered without calling the tool; `memory_rules` says to claim it only
   after the tool confirmed. Checked live: 4/4 and 5/5 correct, but the Settings list exists because it is not certain.
+
+## Background tasks (`tzara/jobs/`)
+
+Long jobs that save hours (company lists, data rooms, follow-ups, meeting notes, market reports) are **not chat**: the
+`start_task` tool (or `POST /v1/tasks`, or Tasks in the dashboard) starts a `Job` on a thread of its own and returns at once.
+`JobRunner` keeps `JobRecord`s (status `queued|running|done|failed|stopped|interrupted`, step, progress, files, summary).
+- **Code does the steps, the model does language.** Each `Job` (`jobs/kinds/`) searches, reads, filters and writes files in code and asks
+  the model one small thing at a time (`JobContext.ask` / `ask_json`, answers checked in code; a bad JSON answer is asked once more,
+  then the default). Tasks use their own model connection (`ChatService._task_model`), so stopping a reply leaves them be. All wording is
+  `JobPrompts` (`prompts.jobs`), all limits and lists `JobSettings` (`config.jobs`: the data-room checklist, tool names, caps, email paths).
+- **Rock solid** (`jobs/core.py`; tests `tests/test_jobs_robust.py`, which injects failures everywhere):
+  - *Early checks*: `Job.preflight` runs inside `JobRunner.start`; a task that cannot work (no mailbox, signed out, no folder, no web, no transcript)
+    comes back `failed` at once with what to do, instead of after minutes (`StartTask` returns that text to the model).
+  - *Model calls* (`JobContext.ask`) run on a thread with a time limit (`model_seconds`), are tried `model_tries` times with a backoff, and a stop is
+    honoured while one is in flight. *Items* (`JobContext.isolated`): one failing company, message, page or part is skipped and counted (the summary
+    says how many and why); `max_failures_in_a_row` of them end the task (`JobBlocked`: the model or an app is down, not the item).
+    `JobBlocked` (signed-out app, app gone) is never swallowed by `isolated`.
+  - *Nothing is lost*: files are listed as soon as they exist (`JobContext.partial`): the leads sheet is saved after discovery and every `save_every`
+    companies, the meeting transcript before anything is asked of the model, reports as drafts come in. A stop, a failure or a crash keeps them listed.
+    Records are saved (at most once a second) with the running ones; after a restart a task that was running is `interrupted` with its partial files.
+  - *Concurrency*: `max_parallel_tasks` (default 2) run at once, the rest are `queued` (one Ollama serves all) and can be stopped there.
+    A stop while a task waits for an answer ends it (`stopped`), never "no, carry on".
+- **Nothing changes without a yes.** `JobContext.approve` -> `Approvals.ask` blocks the task's thread until `POST /v1/approvals/{id}`
+  (the dashboard's Tasks page, a badge on its sidebar row). No answer within `approval_seconds`, or a stopped task, is **no**. Tasks only
+  create files in `OutputFolder` (`~/Documents/Tzara`, never overwriting), copy files (data room: copies, never moves) and, after a yes, save
+  mail **drafts**, a Notion page. Nothing sends.
+- **Honest data.** `CompanyFinder` keeps a company only if its name is in the text of a page that was read, and each row keeps that page.
+  `ContactFinder.find_many` names people (up to `contacts_per_company`, for one or several roles) only if the public search result itself shows
+  the company, a word of the role (whole words, accents folded; the company's own words and filler words such as "head" do not count: "Founder of
+  Hahn Automation" is not a head of automation, "cto" is not in "director") and the person's name in the profile address; the model picks, code
+  checks. It reads search results, never LinkedIn pages. **E-mail** (`jobs/emails.py`, `EmailFinder`): only the company's own site is read
+  (`email_paths`, same domain, `[at]`/`(at)` forms understood, other domains dropped); an address written there is **found on <page>**; if the
+  site's personal addresses all follow one pattern (`first.last@`, `f.last@`...) an address for another person is **inferred from the pattern**
+  and labelled "not verified"; two equally common patterns, or none, infer nothing. German umlauts are written ae/oe/ue. The sheet has one row
+  per person (company, website, person, role, LinkedIn, e-mail, source of the e-mail, company e-mail, why it fits, found on, status).
+- **Mail** (`jobs/mail.py`, `Mailbox`, with `jobs/schema.py`): Microsoft Graph tool names from `JobSettings`; the app used is the first
+  connected one that offers the tool; argument names (`mailFolderId` or `mailFolder-id`, with or without `$`, wrapped or flat draft body,
+  recipients as objects or strings) and **allowed values** (`contentType` is `text`/`html` in lower case in the real Softeria server; a task
+  once failed on `Text`) are read from the tool's own schema, never assumed. A signed-out app (`Failed to acquire token`, a typed error with
+  `needs_sign_in`, or `ServerStatus.needs_sign_in`) ends the task with "Sign in to <app> again". Two directions (`FollowUpJob`):
+  `sent_unanswered` (mail the user sent that got no reply: follow-ups) and `received_unanswered` (mail the user received and has not answered:
+  replies, with `[placeholders]` where the model lacks facts); the wording decides when clear (`followup_sent_words`), else the model's plan.
+  Automated senders (`automated_senders`) are dropped in code, the user's own addresses too; the model only judges the ambiguous. One draft per
+  person and subject per run. The "Outlook: drafts and follow-ups" preset exposes four tools to tasks only (never to chat). **Not verified
+  against a real account** beyond the schema error seen in the logs.
+- **Data room** (`DataRoomJob`): source is a folder (full path in the request, spaces allowed) or, with no folder, the connected Notion
+  (one `notion-search` per checklist document, results parsed from JSON or links, titles filed by the keyword rules, the model only for unclear
+  ones); target (after a yes) an organised folder copy and/or a "Data Room" page in Notion (`jobs/notion.py`: status line, a section per group,
+  each document linked or "(missing)", a Missing list; argument shape read from the create tool's schema). The local index xlsx and gaps md are
+  always written. Not run against a real Notion workspace: tool/argument names come from `JobSettings` and the schema.
+- **Meetings** (`MeetingJob`): the Mac app POSTs `kind=meeting` with request `Meeting: <title>\n<transcript>` (lines like `[12:31] Me: ...`,
+  `Others: ...`), or a transcript file (txt/md/vtt/srt), pasted text, or audio turned into text by `transcribe_command` (empty by default).
+  "Me" becomes the user's name when a memory fact has it. Pieces of `chunk_chars` give decisions, actions (owner, task, due, source), points
+  by topic, questions and risks; merged in code (similar actions merged by `action_similarity`, no owner/date invented: "unassigned"/"no date").
+  Notes: Summary, Key points by topic, Decisions, Action items (table), Open questions, Risks and blockers, follow-up email (draft); the
+  transcript is saved beside them. After a yes: a Notion page, a draft with no recipient.
+- **Spreadsheets** are written by `XlsxWriter` (standard library only; checked to open in openpyxl).
+- **Verified live** (qwen3:8b, real web): company lists (8 companies ~2 min), meeting notes (~20 s); everything else with fakes only.
+- Tests: `tests/test_jobs.py` (kinds), `tests/test_jobs_robust.py` (failure injection, runner, emails, schema, Notion), `tests/jobs_helpers.py`
+  (scripted model, fake search/pages/apps; `Rig` runs a task to its end and answers its questions).
+
+## Meeting recorder (Mac app)
+
+`MeetingRecorderModel` / `MeetingRecorder` (TzaraApp) + `Transcript.swift` (TzaraCore, tested): when the app in front is a call (`MeetingApps`: Teams, Zoom, Meet in a browser,
+Webex, Slack huddles...) the bar shows **Record transcript** above the prompt (`BarLayout.meetingHeight`, `BarController.showsMeetingRow`); while recording it shows the time, the last words
+heard and **Stop & summarize**, and the menu-bar icon is a red record circle. Two streams, like Granola: the system audio (ScreenCaptureKit) is "Others", the microphone is "Me";
+each goes through its own **on-device** `SFSpeechRecognizer` (restarted every ~50 s), `TranscriptAssembler` merges them (drops an "Others" line that echoes a "Me" line within 2 s) and
+the result is saved in `~/Documents/Tzara/Transcripts` and posted as a `meeting` task (`Meeting: <title>\n<transcript>`), which writes the notes (summary, points, decisions,
+actions with owner/due, open questions, follow-up email) and, after a yes, a Notion page and a mail draft. Needs Microphone, Speech Recognition and Screen & System Audio Recording
+(usage strings in `Resources/Info.plist`); without the last it records the microphone only and says so. **Not verified end to end** (no permission prompts or call in development):
+try `Tzara --record-selftest 20` first. `--demo-meeting` shows the bar as if a call were in front. Audio is not kept unless `keepAudio` is set.
+
+## Writing in the field: what the log taught
+
+`app.log` showed Outlook and Slack answering `field none` at the moment the key was tapped (the composer was not the focused element), so edits fell to chat or the clipboard.
+Now: `FieldWriter` remembers the last field found in each app for 15 minutes and `ScreenReader.refreshed` reuses it only if its element is alive **and in the window that has the keyboard**
+(never a field of another window); the focused element is described in the log when nothing is recognised (`write: no text field recognised in X: ... role/subrole, caret, settable`);
+an edit request with text selected or copied is written even with no field (clipboard + "press ⌘V"); in a field the bar offers **Translate / Shorter / More formal / Fix grammar**
+(`Suggestions.forField`, they write); Enter on an empty line in a field writes a reply or polishes the draft. **Translate** has its own prompt (`write_tasks["translate"]`): the generic
+edit prompt said "keep the language", which contradicted it. A translation without a named language goes to the other of `WriteSettings.translate_pair`.
+
+## MCP robustness (`tzara/mcp/`)
+
+- **Notion's "sign in needed" after a restart**: the SDK forgot when the access token expires and where the token endpoint is, so it sent the stale token, got 401 and went to the browser. `StoredTokenProvider`
+  saves `expiry` and the endpoint, refreshes with the refresh token before asking for a sign-in, and saves rotated tokens atomically (`0600`).
+- `McpAuthExpired` (hub) / `ServerStatus.needs_sign_in` (shown in Apps as "sign-in expired") for Microsoft's "Failed to acquire token" and 401s; JSON errors (Notion's APIResponseError) become one sentence (`ErrorText.plain`).
+- `McpHub.call`: reads are retried (3 tries); a change is **never sent twice** (pinged first; "may or may not have been done" if it fails after sending); a dead app is reopened once; every call has a hard limit.
+- Not verified against the real Notion/Microsoft servers (tests use fakes and a fake OAuth endpoint).
 
 ## Typed events
 

@@ -12,6 +12,314 @@ from typing import ClassVar
 
 
 @dataclass(frozen=True)
+class JobPrompts:
+    """The wording of background tasks: what is asked of the model, and what the user reads.
+
+    The model is asked for one small thing at a time, mostly as JSON, and every answer is checked
+    in code. Texts used with ``str.format`` write a literal brace twice.
+    """
+
+    json_only: str = "\n\nReply with the JSON only, nothing before or after it."
+    web_off: str = "Web search is switched off, so this task cannot find anything."
+    no_apps: str = "No apps are connected. Add the app in Settings, then ask again."
+    app_failed: str = "{app} did not do {tool}: {error}"
+    sign_in_again: str = "Sign in to {app} again (Apps, then Sign in for {app}), then ask again."
+    stopped: str = "Stopped."
+    interrupted: str = (
+        "Tzara stopped while this task ran. The files made before that are listed; ask again "
+        "to do the rest."
+    )
+    partial_kept: str = "The {count} files made so far are kept."
+    skipped_note: str = "{count} items were skipped (for example {examples})."
+    too_many_failures: str = (
+        "Too many steps failed one after another, so I stopped (last error: {error}). Check "
+        "that the model and the connected apps work, then ask again."
+    )
+    model_slow: str = "The model did not answer within {seconds} seconds."
+    model_failed: str = "The model could not be reached: {error}. Is Ollama running?"
+    crashed: str = "Something went wrong: {error}. The log has the details."
+    nothing_found: str = "The searches found no pages with such companies. Try other words."
+    started: str = (
+        "Started task {id}: {title}. It runs in the background and may take a while; "
+        "see Tasks in the app. Anything it would change waits for your yes."
+    )
+    unknown_task: str = "There is no task of that kind. The kinds are: {kinds}."
+    start_task_tool: str = (
+        "Start a long job in the background and return at once. Kinds: leads (find companies and "
+        "the people with a role at each, with LinkedIn and e-mail, as a spreadsheet), market "
+        "(compare competitors of a market and write a report), dataroom (organise a folder of "
+        "documents, or the Notion workspace, into an investor data room and list what is "
+        "missing), followups (draft follow-ups to people who did not answer the user's mail, or "
+        "replies to mail the user has not answered), meeting (notes, decisions and follow-up "
+        "email from a meeting transcript or recording). Put everything the user said, and any "
+        "folder or file path, in request."
+    )
+
+    step_understanding: str = "Reading what you asked for…"
+    step_searching: str = "Searching: {query}"
+    step_reading: str = "Reading {host}…"
+    step_contact: str = "{company}: looking for people and e-mail ({number} of {total})…"
+    step_profiling: str = "Researching {company} ({number} of {total})…"
+    step_writing_section: str = "Writing: {section}…"
+    step_scanning: str = "Looking through {folder}…"
+    step_reading_file: str = "Reading {name}…"
+    step_gaps: str = "Checking what is missing…"
+    step_copying: str = "Copying files into place…"
+    step_sent_mail: str = "Reading what you sent in the last {days} days…"
+    step_received_mail: str = "Reading what you received in the last {days} days…"
+    step_judging: str = "Judging the messages ({number} of {total})…"
+    step_replies: str = "Checking who has answered…"
+    step_drafting: str = "Writing the draft for {name} ({number} of {total})…"
+    step_saving_drafts: str = "Saving draft {number} of {total}…"
+    step_reading_part: str = "Reading part {number} of {total}…"
+    step_summary: str = "Writing the summary…"
+    step_recap: str = "Writing the follow-up email…"
+    step_transcribing: str = "Turning {name} into text…"
+
+    plan_leads: str = (
+        "Read the request. Reply with JSON with the keys who (the kind of company, in a few "
+        "words), region (where they are; empty if none), roles (a list of the job titles of the "
+        "people to find at each company; empty if none) and count (how many companies, as a "
+        "number; empty if not said). Use the language the request is in for the words."
+    )
+    discovery_queries: str = (
+        "Write up to {count} different web search queries that find pages listing {who} in "
+        "{region}: directories, rankings, member lists, trade-fair exhibitors, press articles. "
+        "Mix the languages the companies' country uses. Reply with a JSON list of strings only."
+    )
+    extract_companies: str = (
+        "List the companies on this page that match: {who} in {region}. Include a company only "
+        "if the page shows it matches, and skip large groups that only appear in passing. Use "
+        "only what the page says. Reply with a JSON list of objects with the keys name, website "
+        "(only if written on the page), location and note (why it matches, in a few words, from "
+        "the page); use an empty string for what the page does not say. Reply with [] if there "
+        "are none."
+    )
+    contact_queries: tuple[str, ...] = (
+        "{company} {role} site:linkedin.com/in",
+        "{company} {role} linkedin",
+    )
+    site_query: str = "{company} official website"
+    pick_contacts: str = (
+        "These are search results. Which ones are people who hold one of these roles at "
+        "{company}: {roles}? A result counts only if it shows the company and the role. Reply "
+        "with a JSON list of at most {limit} objects with the keys result (the number), name and "
+        "title; [] if none."
+    )
+    email_found: str = "found on {page}"
+    email_inferred: str = "inferred from the pattern {pattern} (seen: {example}); not verified"
+    leads_columns: tuple[str, ...] = (
+        "Person", "Role", "E-mail", "Phone", "LinkedIn (from search result)", "Company", "Website",
+        "E-mail source", "Phone source", "Company e-mail", "Why the company fits", "Found on",
+        "Status",
+    )  # fmt: skip
+    phone_found: str = "company phone, found on {page}"
+    status_found: str = "Person found: check before use"
+    status_no_contact: str = "No person found"
+    status_pending: str = "Not yet looked at"
+    status_skipped: str = "Skipped: could not be checked"
+    leads_file: str = "Companies - {what}"
+    leads_done: str = (
+        "{companies} companies, {people} people ({roles}) in the sheet: {emails} with an e-mail "
+        "address, {phones} with a phone number (the company's, from its site), {linkedin} with a "
+        "LinkedIn profile. The best leads (a person with an e-mail and a profile) are at the top. "
+        "Addresses are marked found (on the "
+        "company's own site) or inferred (a guess from how the site builds addresses, not "
+        "verified). People come from public search results and need checking. Saved in {folder}."
+    )
+
+    plan_market: str = (
+        "Read the request. Reply with JSON: market (the market, in a few words), count (how many "
+        "competitors; empty if not said)."
+    )
+    competitors_of: str = "software and companies competing in {market}"
+    market_fields: tuple[str, ...] = (
+        "What they do", "Customers", "Pricing", "Size and funding", "Strengths", "Weaknesses",
+    )  # fmt: skip
+    market_company_column: str = "Company"
+    market_website_column: str = "Website"
+    market_source_column: str = "Found on"
+    profile_company: str = (
+        "From this evidence only, describe {company}. Reply with JSON with the keys {fields}. "
+        "Each is one short sentence. Use an empty string where the evidence says nothing: never "
+        "guess."
+    )
+    write_section: str = (
+        "Write one section of a market report about {market}: {section}. Use only the "
+        "competitor table you are given, say so where it is thin, and keep to about 150 words."
+    )
+    section_missing: str = "(This section could not be written. Ask again.)"
+    market_file: str = "Market - {market}"
+    market_caveat: str = (
+        "*Made from public web pages by Tzara. Fields the pages did not show are empty in the "
+        "sheet. Check figures before you rely on them.*"
+    )
+    market_done: str = "Compared {count} competitors in {market} and wrote the report."
+
+    need_folder: str = (
+        "Tell me which folder holds the documents, as a full path "
+        "(for example /Users/you/Documents/Company)."
+    )
+    need_folder_or_notes: str = (
+        "Notion is not connected. Add it in Apps, or tell me a folder with the documents "
+        "(a full path, for example /Users/you/Documents/Company)."
+    )
+    folder_empty: str = "There are no documents in {folder}."
+    notes_empty: str = "{app} has no pages that look like data room documents."
+    notes_shape: str = (
+        "I could not tell how to make a page in {app}: its tool takes no title or content."
+    )
+    classify_document: str = (
+        "Which document of an investor data room is this? Options:\n{options}\n"
+        "Reply with JSON: result (the number, or null if none fits)."
+    )
+    dataroom_index_file: str = "Data room - index"
+    dataroom_index_columns: tuple[str, ...] = (
+        "File or page", "Section", "Document", "Location", "Size (KB)",
+    )  # fmt: skip
+    dataroom_gaps_file: str = "Data room - what is missing"
+    dataroom_gaps_title: str = "# Data room check: {files} documents looked at"
+    mark_have: str = "[x]"
+    mark_missing: str = "[ ] MISSING:"
+    dataroom_gaps_note: str = (
+        "*A document counts when its name or its first lines show it is that document. "
+        "Check the unmatched ones in the index.*"
+    )
+    dataroom_folder: str = "Data Room"
+    dataroom_approve: str = "Copy {count} files into an organised Data Room folder?"
+    dataroom_approve_detail: str = (
+        "Copies go into {folder}, in one folder per section. "
+        "Your own files are not moved or changed."
+    )
+    dataroom_organised: str = "The organised copy is in {folder}."
+    dataroom_notion_approve: str = "Create a Data Room page in {app}?"
+    dataroom_notion_made: str = "The Data Room page is in {app}."
+    dataroom_no_notes_app: str = "Notion is not connected, so no page was made there."
+    notion_status: str = (
+        "**{found} of {total} documents found.** Everything missing is listed at the end."
+    )
+    notion_missing: str = "(missing)"
+    notion_missing_heading: str = "Missing"
+    dataroom_done: str = (
+        "Looked at {files} documents: {filed} filed under a section, {missing} documents on the "
+        "checklist are missing. {organised}"
+    )
+
+    plan_followups: str = (
+        "Read the request. Reply with JSON: who (the kind of people it is about, in a few words; "
+        "empty if any), days (how far back to look, as a number of days; empty if not said), "
+        "direction (sent_unanswered if it is about mail the user sent that got no answer, "
+        "received_unanswered if it is about mail the user received and has not answered)."
+    )
+    no_mail_app: str = (
+        'No mailbox is connected. Add "Outlook: drafts and follow-ups" in Apps, and sign in.'
+    )
+    no_draft_app: str = (
+        'No connected app can create drafts. Add "Outlook: drafts and follow-ups" in Apps.'
+    )
+    no_sent_mail: str = "There are no sent messages from the last {days} days."
+    no_received_mail: str = "There are no received messages from the last {days} days."
+    no_drafts_written: str = "No draft could be written. {errors}"
+    judge_recipients: str = (
+        "These are messages the user sent. Which ones were to {who}? Reply with a JSON list of "
+        "the numbers, and [] if none."
+    )
+    judge_needs_reply: str = (
+        "These are messages the user received. Which ones are from a real person and need a "
+        "personal reply from the user (not newsletters, notifications, receipts or automatic "
+        "mail)? Only about: {who}. Reply with a JSON list of the numbers, and [] if none."
+    )
+    waiting_sent: str = "people have not answered you"
+    waiting_received: str = "messages are waiting for your reply"
+    followups_none: str = "Nobody is waiting: no {what} were found."
+    write_followup: str = (
+        "Write a short, warm follow-up to an email that got no answer in {days} days. Two to four "
+        "sentences. Refer to what the first message was about, ask one clear question, add "
+        "nothing that is not in it, and never invent facts or names. What is known about the "
+        "user (for tone and sign-off):\n{about}\nWrite only the email text, with no subject."
+    )
+    write_reply: str = (
+        "Write a short reply draft for the user to an email they have not answered. Answer what "
+        "the message asks as far as it says; where the answer needs facts you do not have, write "
+        "a [bracketed placeholder] instead of inventing it. Two to five sentences. What is known "
+        "about the user (for tone and sign-off):\n{about}\nWrite only the email text, with no "
+        "subject."
+    )
+    followup_source: str = "To: {to}\nSubject: {subject}\nSent: {sent}\nThe message:\n{text}"
+    reply_source: str = "From: {to}\nSubject: {subject}\nReceived: {sent}\nTheir message:\n{text}"
+    re_prefix: str = "Re:"
+    followups_title: str = "# Drafts: {who}"
+    followups_file: str = "Follow-ups"
+    followups_approve: str = "Save {count} drafts in your mailbox?"
+    followups_no_drafts: str = (
+        "{waiting} {what}. I wrote a draft for each in {file}. To save them as drafts, add "
+        '"Outlook: drafts and follow-ups" in Apps and ask again.'
+    )
+    followups_done: str = (
+        "{waiting} {what}. {made} drafts saved in your mailbox (nothing is sent); all the texts "
+        "are in {file}."
+    )
+
+    meeting_extract: str = (
+        "This is part of a meeting transcript made by speech recognition: it has mistakes, "
+        "missing punctuation and no speaker names beyond labels such as Me and Others; lines may "
+        "start with a time like [12:31]. Reply with JSON with the lists: decisions (what was "
+        "decided), actions (objects with owner, task, due, source: what someone has to do, who "
+        "(a name said in the text; empty if nobody was named), by when (as said; empty if not "
+        "said) and the time or the words it came from), points (objects with topic and point: "
+        "the main things said, grouped by short topic names), questions (open questions nobody "
+        "answered) and risks (blockers or worries). Use only what is said: never invent an owner "
+        "or a date. Use [] where there is nothing."
+    )
+    meeting_summary: str = (
+        "Write a summary of this meeting in five to eight lines, from the points and decisions "
+        "below: what it was about, what was decided, what comes next. State only what they say."
+    )
+    meeting_recap: str = (
+        "Write a short follow-up email to the people in the meeting: thanks, the decisions, who "
+        'does what by when (say "to be agreed" where nobody or no date is named). Plain text, '
+        "no subject, no invented facts. What is known about the user (for tone and sign-off):"
+        "\n{about}"
+    )
+    meeting_recap_source: str = (
+        "Summary:\n{summary}\n\nDecisions:\n{decisions}\n\nActions:\n{actions}"
+    )
+    meeting_notes: str = (
+        "# {title}\n*{date}*\n\n## Summary\n{summary}\n\n## Key points by topic\n{topics}\n\n"
+        "## Decisions\n{decisions}\n\n## Action items\n{actions}\n\n## Open questions\n"
+        "{questions}\n\n## Risks and blockers\n{risks}\n\n## Follow-up email (draft)\n{recap}\n"
+    )
+    meeting_actions_header: str = "| Owner | Task | Due | Source |\n|---|---|---|---|"
+    unassigned: str = "unassigned"
+    no_date: str = "no date"
+    meeting_general: str = "General"
+    meeting_no_summary: str = "(No summary could be written; the points below are what was said.)"
+    meeting_no_recap: str = "(No follow-up email could be written.)"
+    meeting_nothing_read: str = "No part of the transcript could be read."
+    meeting_file: str = "Meeting - {title}"
+    meeting_transcript_file: str = "Meeting - {title} - transcript"
+    meeting_untitled: str = "Meeting"
+    recap_subject: str = "Follow-up:"
+    meeting_notes_saved: str = "The notes are saved in {file}."
+    meeting_approve_page: str = "Add these notes as a new page in {app}?"
+    meeting_page_made: str = "The page is in {app}."
+    meeting_approve_draft: str = "Save the follow-up email as a draft in your mailbox?"
+    meeting_draft_made: str = "The email is saved as a draft with no recipient."
+    meeting_file_kind: str = (
+        "I cannot read {suffix} files. Give me a transcript (txt, md, vtt, srt) or a recording."
+    )
+    meeting_need_text: str = (
+        "Give me the transcript: the full path of a text or audio file, or paste the text into "
+        "the request."
+    )
+    meeting_no_transcriber: str = (
+        "Turning a recording into text needs a program for it. Set it with the task setting "
+        "transcribe_command (for example whisper.cpp), or give me a transcript instead."
+    )
+    meeting_transcribe_failed: str = "The recording could not be turned into text: {error}"
+
+
+@dataclass(frozen=True)
 class Prompts:
     """Every text sent to the model, and the wording the user sees while it works.
 
@@ -22,6 +330,8 @@ class Prompts:
     """
 
     NAME_PLACEHOLDER: ClassVar[str] = "{name}"
+
+    jobs: JobPrompts = field(default_factory=JobPrompts)
 
     system: str = (
         "You are {name}, the user's personal assistant on their Mac. Work toward their objective.\n"
@@ -106,6 +416,7 @@ class Prompts:
             "open_website": "Opening {host}…",
             "open_path": "Opening {name}…",
             "control_media": "Controlling the music…",
+            "start_task": "Starting a background task…",
         }
     )
     waiting_reading: str = "Reading your message and what I can use…"
@@ -193,6 +504,16 @@ class Prompts:
                 "clearly met (rewrite sentences where needed), keeping the facts: names, dates, "
                 "amounts. Write the whole new text. The [numbers] only name the paragraphs: leave "
                 "them out.\nRequest: {instruction}\nText:\n{text}"
+            ),
+            "translate": (
+                "Translate the text below into {language}. Translate all of it: the greeting, "
+                "every sentence and the sign-off. Keep the meaning, tone, line breaks, names, "
+                "numbers and dates. Write only the translation, in {language}, with no notes.\n"
+                "Text:\n{text}"
+            ),
+            "translate_retry": (
+                "That was not in {language}. Translate every sentence of the text below into "
+                "{language} now. Write only the translation.\nText:\n{text}"
             ),
             "guided": (
                 "Write what the user asks for, as the message or email to put in the field, "

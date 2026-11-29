@@ -101,6 +101,28 @@ public final class ChatClient: @unchecked Sendable {
         return try await decoded(Body.self, path: "/v1/memory/conversations/\(id)").messages
     }
 
+    /// The background tasks, the kinds there are, and the questions waiting for an answer.
+    public func tasks() async throws -> TaskOverview {
+        try await decoded(TaskOverview.self, path: "/v1/tasks")
+    }
+
+    /// Starts a background task. It runs on the server; ask for ``tasks()`` to see how it goes.
+    public func startTask(kind: String, request: String) async throws {
+        struct Body: Encodable { let kind: String; let request: String }
+        _ = try await send(path: "/v1/tasks", method: "POST", body: Body(kind: kind, request: request))
+    }
+
+    /// Stops a running task.
+    public func stopTask(_ id: Int) async throws {
+        _ = try await send(path: "/v1/tasks/\(id)/stop", method: "POST")
+    }
+
+    /// Says yes or no to a question a task asked.
+    public func answer(_ approval: Int, allow: Bool) async throws {
+        struct Body: Encodable { let allow: Bool }
+        _ = try await send(path: "/v1/approvals/\(approval)", method: "POST", body: Body(allow: allow))
+    }
+
     /// The apps Tzara is connected to, and the ready-made ones that can be added.
     public func apps() async throws -> AppsOverview {
         try await decoded(AppsOverview.self, path: "/v1/apps")

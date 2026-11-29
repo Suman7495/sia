@@ -124,6 +124,19 @@ class ToolsRequest(BaseModel):
     tools: list[str] = Field(max_length=500)
 
 
+class TaskRequest(BaseModel):
+    """Body of ``POST /v1/tasks``: which kind of task, and what the user asked."""
+
+    kind: str = Field(min_length=1, max_length=40)
+    request: str = Field(min_length=1, max_length=200_000)
+
+
+class AnswerRequest(BaseModel):
+    """Body of ``POST /v1/approvals/{id}``: yes or no."""
+
+    allow: bool
+
+
 class NameRequest(BaseModel):
     """Body of ``PUT /v1/name``."""
 
@@ -386,6 +399,19 @@ class TzaraServer:
         self._app.add_api_route(
             "/v1/memory", self.erase_memory, methods=["DELETE"], dependencies=protected
         )
+        self._app.add_api_route("/v1/tasks", self.tasks, methods=["GET"], dependencies=protected)
+        self._app.add_api_route(
+            "/v1/tasks", self.start_task, methods=["POST"], dependencies=protected
+        )
+        self._app.add_api_route(
+            "/v1/tasks/{task}/stop", self.stop_task, methods=["POST"], dependencies=protected
+        )
+        self._app.add_api_route(
+            "/v1/approvals/{approval}",
+            self.answer_approval,
+            methods=["POST"],
+            dependencies=protected,
+        )
 
     async def health(self) -> dict[str, str]:
         """Say that the server is up. Needs no token and reveals nothing else."""
@@ -614,6 +640,42 @@ class TzaraServer:
             await asyncio.to_thread(self._service.erase_memory)
         except ServiceBusy as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+        return Response(status_code=204)
+
+    async def tasks(self) -> dict[str, Any]:
+        """List the background tasks and the questions that wait for an answer."""
+        return self._service.tasks()
+
+    async def start_task(self, body: TaskRequest) -> JSONResponse:
+        """Start a background task.
+
+        Raises:
+            HTTPException: 404 if tasks are off or the kind is unknown.
+        """
+        try:
+            record = await asyncio.to_thread(self._service.start_task, body.kind, body.request)
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return JSONResponse(record, status_code=202)
+
+    async def stop_task(self, task: int) -> Response:
+        """Stop a running task.
+
+        Raises:
+            HTTPException: 404 if no such task is running.
+        """
+        if not self._service.stop_task(task):
+            raise HTTPException(status_code=404, detail="no such task is running")
+        return Response(status_code=204)
+
+    async def answer_approval(self, approval: int, body: AnswerRequest) -> Response:
+        """Say yes or no to a question a task asked.
+
+        Raises:
+            HTTPException: 404 if the question is not open any more.
+        """
+        if not self._service.answer_approval(approval, body.allow):
+            raise HTTPException(status_code=404, detail="that question is not open")
         return Response(status_code=204)
 
     async def write(self, body: WriteBody) -> dict[str, Any]:

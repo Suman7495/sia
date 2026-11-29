@@ -108,6 +108,7 @@ class InlineWriter:
         self._step_split = re.compile(config.write.step_split, flags)
         self._refers = re.compile(config.write.refers_back, flags)
         self._sign_off = re.compile(config.write.sign_off, flags)
+        self._translate = re.compile(config.write.translate_request, flags)
         self._personal = personal
         self._gather = gather
         self._record = record
@@ -153,9 +154,21 @@ class InlineWriter:
         """
         parts = [p.strip(" ,.;") for p in self._step_split.split(instruction) if p.strip(" ,.;")]
         verbs = self._config.write.edit_verbs
-        if len(parts) > 1 and all(part.split()[0].lower() in verbs for part in parts):
-            return parts
+        steps: list[str] = []
+        for part in parts:
+            starts_an_edit = self._first_word(part) in verbs
+            if starts_an_edit or not steps:
+                steps.append(part)
+            else:  # "...so that it reads well": a reason or detail of the edit before it
+                steps[-1] = f"{steps[-1]}, {part}"
+        if len(steps) > 1 and all(self._first_word(step) in verbs for step in steps):
+            return steps
         return [instruction]
+
+    def _first_word(self, step: str) -> str:
+        """The first word of ``step``, lower case, after any polite words."""
+        found = re.match(r"[\w/'-]+", self._exact_edits.clean(step))
+        return found.group(0).lower() if found else ""
 
     def write(self, request: WriteRequest) -> WriteResult:
         """Write the text for ``request``.
@@ -243,6 +256,30 @@ class InlineWriter:
             return WriteResult(text, "edit", place, "nothing", changed=False)
         return WriteResult(current, "edit", place, "selection" if selected else "field")
 
+    def _translated(
+        self, place: str, context: str, system: str, text: str, language: str
+    ) -> str | None:
+        """``text`` in ``language`` (or, if none is named, in the other of the usual two)."""
+        prompts = self._config.prompts
+        limit = self._config.write.max_output_chars
+        language = language or self._other_language(text)
+        for kind in ("translate", "translate_retry"):
+            task = prompts.write_tasks[kind].format(text=text, language=language)
+            written = self.clean(
+                self._model().invoke([SystemMessage(system), HumanMessage(context + task)]).text
+            )[:limit]
+            if written and not self._same(written, text):
+                return written
+            logger.info("write: the translation came back unchanged (%s)", kind)
+        return None
+
+    def _other_language(self, text: str) -> str:
+        """The language to translate into when none was asked for: the other of the usual two."""
+        first, second = self._config.write.translate_pair
+        words = set(re.findall(r"[a-z]+", text.lower()))
+        english = len(words & self._config.write.english_markers)
+        return second if english >= self._config.write.english_marker_hits else first
+
     def _revise(self, place: str, context: str, system: str, step: str, text: str) -> str | None:
         """The model's version of ``text`` with one change made, or ``None`` if it made none."""
         prompts = self._config.prompts
@@ -251,6 +288,11 @@ class InlineWriter:
             r"\b(?:shorter|shorten|concise|trim|tighten|brief|cut)\b", step, re.IGNORECASE
         ):
             step += " (cut it by about a third)"
+        translating = self._translate.match(step.strip())
+        if translating:
+            return self._translated(
+                place, context, system, text, (translating.group("language") or "").strip()
+            )
         for kind in ("edit", "edit_retry"):
             task = prompts.write_tasks[kind].format(text=self._numbered(text), instruction=step)
             written = self.clean(
@@ -350,6 +392,7 @@ class InlineWriter:
         """The model's text without reasoning, wrapping quotes or surrounding blank lines."""
         text = cls.THINK.sub("", text).strip()
         text = re.sub(r"(?m)^\[\d{1,2}\]\s+", "", text)
+        text = re.sub(r"(?m)[ \t]+$", "", text)  # Markdown line-break spaces are noise in a mail
         wrapped = cls.WRAP.match(text)
         if (wrapped and wrapped.group(1)[0] == wrapped.group(3)[-1]) or (
             wrapped and wrapped.group(1) in {"“", '"'} and wrapped.group(3) in {"”", '"'}

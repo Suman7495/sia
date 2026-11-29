@@ -281,6 +281,13 @@ class TestTasksAreCombinedAndRemembered:
             "make the rest shorter",
         ]
         assert writer.steps("make it shorter and friendlier") == ["make it shorter and friendlier"]
+        # What a person types: polite, "para", a clean-up and a reason that is no step of its own.
+        assert writer.steps(
+            "can you remove para 1, and cleanup, so that the full text is neat"
+        ) == [
+            "can you remove para 1",
+            "cleanup, so that the full text is neat",
+        ]
         model = RecordingFakeModel.replying("Anna, can we meet on Friday? Free?")
         result = self.writer(model).write(
             WriteRequest(
@@ -524,3 +531,70 @@ class TestVerifyAndRetrieve:
             cast(Any, router).wrap_model_call(weather, lambda r: sentinel).tool_calls[0]["name"]
             == "research"
         )
+
+
+def last_prompt(model) -> str:
+    """The last text sent to a recording fake model."""
+    return str(model.seen_messages[-1][-1].content)
+
+
+class TestTranslating:
+    """Translating a draft into a language must not be answered with "keep the language"."""
+
+    EMAIL = "Hallo Anna,\n\nkönnen wir uns am Freitag um 14 Uhr treffen?\n\nViele Grüße\nSam"
+
+    def run_write(self, instruction, reply, field=None):
+        model = RecordingFakeModel.replying(reply)
+        writer = InlineWriter(lambda: model, TzaraConfig(), None)
+        result = writer.write(
+            WriteRequest(
+                app="Microsoft Outlook",
+                window="Re: Friday",
+                field=field or self.EMAIL,
+                instruction=instruction,
+            )
+        )
+        return result, model
+
+    @pytest.mark.parametrize(
+        ("line", "language"),
+        [
+            ("Translate this into English.", "English"),
+            ("translate to German", "German"),
+            ("Please translate it into French", "French"),
+            ("translate the email to Spanish.", "Spanish"),
+        ],
+    )
+    def test_the_language_asked_for_is_the_one_translated_into(self, line, language):
+        result, model = self.run_write(
+            line, "Hello Anna,\n\ncan we meet on Friday at 2 pm?\n\nBest\nSam"
+        )
+        assert result.changed and result.text.startswith("Hello Anna")
+        assert f"into {language}" in last_prompt(model)
+
+    def test_the_edit_prompt_that_says_keep_the_language_is_not_used(self):
+        _, model = self.run_write("Translate this into English.", "Hello Anna, can we meet Friday?")
+        assert "keeping everything else" not in last_prompt(model)
+
+    def test_with_no_language_german_text_goes_to_english_and_english_to_german(self):
+        _, model = self.run_write("translate", "Hello Anna.")
+        assert "into English" in last_prompt(model)
+        _, model = self.run_write(
+            "translate",
+            "Hallo Anna.",
+            field="Hello Anna, can you send the file that you have, please?",
+        )
+        assert "into German" in last_prompt(model)
+
+    def test_a_translation_that_comes_back_unchanged_is_asked_again(self):
+        model = RecordingFakeModel.replying(self.EMAIL, "Hello Anna, can we meet?")
+        writer = InlineWriter(lambda: model, TzaraConfig(), None)
+        result = writer.write(
+            WriteRequest(
+                app="Outlook", field=self.EMAIL, instruction="Translate this into English."
+            )
+        )
+        assert result.changed and result.text == "Hello Anna, can we meet?"
+
+    def test_trailing_spaces_of_markdown_line_breaks_are_removed(self):
+        assert InlineWriter.clean("Best regards  \nSam  ") == "Best regards\nSam"

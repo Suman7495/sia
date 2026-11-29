@@ -4,12 +4,13 @@ import TzaraCore
 
 /// The pages of the dashboard.
 enum DashboardPage: Hashable, Identifiable {
-    case chat, memory, apps, docs
+    case chat, tasks, memory, apps, docs
     case settings(SettingsPage)
 
     var id: String {
         switch self {
         case .chat: "chat"
+        case .tasks: "tasks"
         case .memory: "memory"
         case .apps: "apps"
         case .docs: "docs"
@@ -20,6 +21,7 @@ enum DashboardPage: Hashable, Identifiable {
     var title: String {
         switch self {
         case .chat: "Chat"
+        case .tasks: "Tasks"
         case .memory: "Memory"
         case .apps: "Apps"
         case .docs: "Docs"
@@ -30,6 +32,7 @@ enum DashboardPage: Hashable, Identifiable {
     var symbol: String {
         switch self {
         case .chat: "bubble.left.and.bubble.right"
+        case .tasks: "checklist"
         case .memory: "brain"
         case .apps: "square.grid.2x2"
         case .docs: "book"
@@ -37,7 +40,7 @@ enum DashboardPage: Hashable, Identifiable {
         }
     }
 
-    static let main: [DashboardPage] = [.chat, .memory, .apps, .docs]
+    static let main: [DashboardPage] = [.chat, .tasks, .memory, .apps, .docs]
     static let settingsPages: [DashboardPage] = SettingsPage.allCases.map { .settings($0) }
 }
 
@@ -69,7 +72,10 @@ struct DashboardView: View {
         .animation(.easeInOut(duration: 0.16), value: expanded)
         .frame(minWidth: 800, minHeight: 540)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear { composerFocused = true }
+        .onAppear {
+            composerFocused = true
+            model.settings.tasks.startWatching()
+        }
     }
 
     // MARK: - Sidebar
@@ -99,7 +105,10 @@ struct DashboardView: View {
                 composerFocused = true
             }
             ForEach(DashboardPage.main) { item in
-                row(item.title, symbol: item.symbol, selected: page == item) { page = item }
+                row(
+                    item.title, symbol: item.symbol, selected: page == item,
+                    badge: item == .tasks ? model.settings.tasks.waiting : 0
+                ) { page = item }
             }
             if expanded, !model.chats.isEmpty {
                 Text("Chats")
@@ -155,13 +164,23 @@ struct DashboardView: View {
         .help(chat.title)
     }
 
-    private func row(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func row(
+        _ title: String, symbol: String, selected: Bool, badge: Int = 0, action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol).frame(width: 20)
+                    .overlay(alignment: .topTrailing) {
+                        if badge > 0, !expanded { Circle().fill(Color.red).frame(width: 8, height: 8) }
+                    }
                 if expanded {
                     Text(title)
                     Spacer(minLength: 0)
+                    if badge > 0 {
+                        Text("\(badge)").font(.caption.bold()).foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Color.red, in: Capsule())
+                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -179,6 +198,7 @@ struct DashboardView: View {
     @ViewBuilder private var content: some View {
         switch page {
         case .chat: chat
+        case .tasks: TasksPage(model: model.settings.tasks)
         case .memory: MemoryPage(settings: model.settings)
         case .apps: AppsPage(settings: model.settings)
         case .docs: DocsPage()

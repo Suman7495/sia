@@ -12,10 +12,75 @@ from mcp.types import Tool
 
 from tzara.config import McpSettings
 from tzara.mcp.config import McpServerConfig
-from tzara.mcp.hub import McpHub, ServerStatus
+from tzara.mcp.hub import McpAuthExpired, McpHub, ServerStatus
 from tzara.prompts import Prompts
 
 logger = logging.getLogger(__name__)
+
+
+class ErrorText:
+    """Makes what an app answers short and plain for the model, and cuts long results cleanly."""
+
+    #: Most characters of an error given to the model.
+    MAX_ERROR: ClassVar[int] = 400
+    SENTENCE: ClassVar[re.Pattern[str]] = re.compile(r"[^.!?]*[.!?]")
+
+    @classmethod
+    def plain(cls, text: str) -> str:
+        """An error as one plain sentence.
+
+        Apps often answer a refusal as JSON that holds more JSON as text (Notion's
+        ``APIResponseError``, with a ``body`` that is itself JSON): the inner ``message`` is
+        what the model and the user need.
+        """
+        message = cls._message(text.strip())
+        message = " ".join(message.split())
+        return message[: cls.MAX_ERROR] + ("…" if len(message) > cls.MAX_ERROR else "")
+
+    @classmethod
+    def _message(cls, text: str, depth: int = 0) -> str:
+        if depth > 3 or not text.startswith(("{", "[", '"')):
+            return text
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return text
+        found = cls._find(data)
+        return cls._message(found, depth + 1) if found else text
+
+    @classmethod
+    def _find(cls, data: Any) -> str:
+        """The human sentence in a decoded error: ``message``, else ``error``, else its ``body``."""
+        if isinstance(data, str):
+            return data
+        if isinstance(data, list):
+            return next((found for item in data if (found := cls._find(item))), "")
+        if not isinstance(data, dict):
+            return ""
+        for key in ("message", "error_description", "detail", "error", "body", "msg"):
+            value = data.get(key)
+            if isinstance(value, dict | list):
+                value = cls._find(value)
+            if isinstance(value, str) and value.strip():
+                return value
+        return ""
+
+    @staticmethod
+    def cut(text: str, limit: int) -> str:
+        """``text`` cut at a line end (else a space) within ``limit``, saying how much is left."""
+        if len(text) <= limit:
+            return text
+        head = text[:limit]
+        for mark in ("\n", " "):
+            at = head.rfind(mark)
+            if at >= limit // 2:
+                head = head[:at]
+                break
+        left = len(text) - len(head)
+        return (
+            f"{head.rstrip()}\n[shortened: {left} more characters. Ask for a narrower result, "
+            "or for one page, section or item, to see the rest.]"
+        )
 
 
 class McpTool(BaseTool):
@@ -75,15 +140,20 @@ class McpTool(BaseTool):
         """Call the app's tool; return its result as text, or ``Error: ...``."""
         try:
             result = self._hub.call(self.server, self.remote_name, arguments)
+        except McpAuthExpired as error:
+            return f"Error: {error}"
         except Exception as error:
             logger.info("%s failed: %s", self.name, error)
-            return f"Error: {error}"
+            logger.debug("%s failed in full: %r", self.name, error)
+            return f"Error: {ErrorText.plain(str(error))}"
         text = self._text(result)
-        limit = self._hub.settings.max_result_chars
-        if len(text) > limit:
-            text = text[:limit].rstrip() + "\n[shortened]"
+        failed = bool(getattr(result, "is_error", False))
+        if failed:
+            logger.debug("%s answered with an error: %s", self.name, text[:2000])
+            text = ErrorText.plain(text)
+        text = ErrorText.cut(text, self._hub.settings.max_result_chars)
         notice = self._prompts.mcp_notice.format(server=self.server)
-        return f"Error: {text}" if getattr(result, "is_error", False) else f"{notice}\n{text}"
+        return f"Error: {text}" if failed else f"{notice}\n{text}"
 
     @staticmethod
     def _text(result: Any) -> str:
@@ -104,8 +174,13 @@ class McpTools:
     MAX_NAME: ClassVar[int] = 64
 
     KEEP_IN_SCHEMA: ClassVar[frozenset[str]] = frozenset(
-        {"type", "properties", "required", "items", "enum", "anyOf", "oneOf", "allOf"}
-    )
+        {
+            "type", "properties", "required", "items", "enum", "anyOf", "oneOf", "allOf", "const",
+            "$ref", "additionalProperties", "prefixItems",
+        }
+    )  # fmt: skip
+    #: Keys whose value maps a name to a schema: the names must survive compaction.
+    NAMED_SCHEMAS: ClassVar[frozenset[str]] = frozenset({"$defs", "definitions"})
     MAX_ARGUMENT_NOTE: ClassVar[int] = 60
 
     @classmethod
@@ -123,6 +198,8 @@ class McpTools:
         for key, value in schema.items():
             if key == "properties" and isinstance(value, dict):
                 result[key] = {name: cls._argument(spec) for name, spec in value.items()}
+            elif key in cls.NAMED_SCHEMAS and isinstance(value, dict):
+                result[key] = {name: cls.compact(spec) for name, spec in value.items()}
             elif key in cls.KEEP_IN_SCHEMA:
                 result[key] = cls.compact(value)
         return result

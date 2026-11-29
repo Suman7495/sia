@@ -6,11 +6,12 @@ its tools, and gives them to the model beside its own.
 """
 
 from tzara.mcp.config import McpConfigFile, McpServerConfig
-from tzara.mcp.hub import McpHub, ServerStatus
+from tzara.mcp.hub import McpAuthExpired, McpHub, ServerStatus
 from tzara.mcp.presets import McpPreset, McpPresets
 from tzara.mcp.tools import McpTool, McpTools
 
 __all__ = [
+    "McpAuthExpired",
     "McpConfigFile",
     "McpHub",
     "McpPreset",

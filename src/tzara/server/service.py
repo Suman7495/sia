@@ -13,6 +13,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from langchain_core.language_models import BaseChatModel
+
 from tzara.agent import Tzara
 from tzara.agent.events import (
     AgentEvent,
@@ -23,14 +25,18 @@ from tzara.agent.events import (
     ToolStarted,
 )
 from tzara.agent.memory import ConversationMemory, HistoryMessage
+from tzara.agent.models import ModelFactory
 from tzara.agent.screen import ScreenContext
 from tzara.agent.writer import WriteRequest, WriteResult
 from tzara.config import TzaraConfig
+from tzara.jobs import Approvals, JobKinds, JobRunner, JobServices, OutputFolder
 from tzara.mcp import McpConfigFile, McpHub, McpPresets, McpServerConfig, McpTools
 from tzara.mcp.oauth import TokenFile
 from tzara.mcp.signin import SignIn, SignInState
 from tzara.memory import PersonalMemory
 from tzara.server.files import NameStore
+from tzara.tools.research import Researcher
+from tzara.tools.web import DuckDuckGoBackend, PageReader, WikipediaBackend
 
 logger = logging.getLogger(__name__)
 
@@ -266,6 +272,9 @@ class ChatService:
         self._error: str | None = None
         self._agent: Tzara | None = None
         self._turn: ChatTurn | None = None
+        self._jobs: JobRunner | None = None
+        self._approvals = Approvals(config.jobs.approval_seconds)
+        self._job_model: tuple[str, BaseChatModel] | None = None
 
     @property
     def state(self) -> ServiceState:
@@ -304,12 +313,14 @@ class ChatService:
             try:
                 if self._mcp is not None:
                     self._mcp.start()
+                self._jobs = self._make_jobs()
                 self._agent = self._agent_factory(
                     model=self._config.model,
                     config=self._config,
                     memory=self._memory,
                     personal=self._personal,
                     mcp=self._mcp,
+                    jobs=self._jobs,
                 )
                 self._agent.warm_up()
             except Exception as error:
@@ -700,6 +711,7 @@ class ChatService:
                 "offered": list(status.offered),
                 "hidden": [{"tool": tool, "reason": reason} for tool, reason in status.hidden],
                 "sign_in": self._can_sign_in(status.name),
+                "needs_sign_in": status.needs_sign_in,
             }
             for status in self._mcp.status()
         ]
@@ -715,6 +727,7 @@ class ChatService:
                             "offered": [],
                             "hidden": [],
                             "sign_in": self._can_sign_in(server.name),
+                            "needs_sign_in": False,
                         }
                     )
         return shown
@@ -860,6 +873,7 @@ class ChatService:
                 memory=self._memory,
                 personal=self._personal,
                 mcp=self._mcp,
+                jobs=self._jobs,
             )
             candidate.warm_up()
         except BaseException:
@@ -873,12 +887,83 @@ class ChatService:
         finally:
             self._lock.release()
 
+    # -- background tasks --------------------------------------------------------------------
+
+    def _make_jobs(self) -> JobRunner | None:
+        """The runner for background tasks, or ``None`` when they are off."""
+        config = self._config
+        if not config.jobs.enabled:
+            return None
+        backend = DuckDuckGoBackend(config.web)
+        reader = PageReader(config.web, config.prompts)
+        researcher = Researcher(
+            config.research, backend, reader, config.prompts, extras=[WikipediaBackend(config.web)]
+        )
+        root = (
+            Path(config.jobs.output_dir).expanduser()
+            if config.jobs.output_dir
+            else Path.home() / "Documents" / "Tzara"
+        )
+        services = JobServices(
+            model=self._task_model,
+            backend=backend if config.web.enabled else None,
+            reader=reader if config.web.enabled else None,
+            researcher=researcher if config.web.enabled else None,
+            hub=self._mcp,
+            personal=self._personal,
+            settings=config.jobs,
+            prompts=config.prompts.jobs,
+            outputs=OutputFolder(root),
+            approvals=self._approvals,
+            skip_hosts=frozenset(config.research.skip_hosts),
+        )
+        history = self._mcp_file.parent / "tasks.json" if self._mcp_file else None
+        return JobRunner(JobKinds.factories(), services, history)
+
+    def _task_model(self) -> BaseChatModel:
+        """The model background tasks use: its own connection, so stopping a reply leaves it be."""
+        if self._job_model is None or self._job_model[0] != self.model:
+            self._job_model = (
+                self.model,
+                ModelFactory(self._config.ollama).create(self.model),
+            )
+        return self._job_model[1]
+
+    def start_task(self, kind: str, request: str) -> dict[str, Any]:
+        """Start a background task.
+
+        Raises:
+            LookupError: If tasks are off or there is no such kind.
+        """
+        if self._jobs is None:
+            raise LookupError("tasks are off")
+        return self._jobs.start(kind, request).public()
+
+    def tasks(self) -> dict[str, Any]:
+        """Every task and every question waiting for an answer, for the app."""
+        runner = self._jobs
+        return {
+            "tasks": [record.public() for record in runner.list()] if runner else [],
+            "kinds": runner.kinds if runner else [],
+            "approvals": [item.public() for item in self._approvals.pending()],
+        }
+
+    def stop_task(self, task: int) -> bool:
+        """Stop a running task. Returns False if there is none with that number."""
+        return self._jobs.stop(task) if self._jobs else False
+
+    def answer_approval(self, approval: int, allow: bool) -> bool:
+        """Record the user's answer to a task's question. False if no such question is open."""
+        return self._approvals.answer(approval, allow)
+
     def close(self) -> None:
         """Stop whatever the agent is doing, so the process can exit.
 
         Cancels the reply being written, and a model that is still loading.
         """
         self.interrupt()
+        if self._jobs is not None:
+            self._jobs.stop_all()
         if self._state is ServiceState.LOADING and self._agent is not None:
             self._agent.cancel()
         if self._mcp is not None:

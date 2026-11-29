@@ -26,6 +26,11 @@ final class FieldWriter {
 
     private let client: ChatClient
     private let reader = ScreenReader()
+    /// The last text field found in each app, and when: if the field is not recognised the next time
+    /// (the user clicked a toolbar button, or the app describes its composer badly) but the same window
+    /// still has the keyboard, writing goes on there.
+    private var remembered: [pid_t: (field: ScreenReader.Field, at: Date)] = [:]
+    private static let rememberSeconds: TimeInterval = 900
 
     init(client: ChatClient) { self.client = client }
 
@@ -33,11 +38,40 @@ final class FieldWriter {
     func read(app: NSRunningApplication) async -> Target {
         let reader = self.reader
         let name = app.localizedName ?? ""
-        return await Task.detached(priority: .userInitiated) {
-            let field = reader.focusedField(app: app)
+        let known = remembered[app.processIdentifier].flatMap {
+            Date().timeIntervalSince($0.at) < Self.rememberSeconds ? $0.field : nil
+        }
+        let target = await Task.detached(priority: .userInitiated) { () -> (Target, String?) in
+            var field = reader.focusedField(app: app)
+            var note: String?
+            if field == nil {
+                note = reader.describeFocus(in: app)
+                if let known, let again = reader.refreshed(known, in: app) {
+                    field = again
+                    note = (note ?? "") + "; the field written in a moment ago is still there: using it"
+                }
+            }
             let context = reader.inspect(app: app)?.context ?? ScreenContext(app: name)
             let visible = String(reader.readVisible(app: app).suffix(ScreenContext.maximumText))
-            return Target(field: field, context: context, visible: visible)
+            return (Target(field: field, context: context, visible: visible), note)
+        }.value
+        if let note = target.1 { FileLog.shared.info("write: no text field recognised in \(name): \(note)") }
+        if let field = target.0.field { remembered[app.processIdentifier] = (field, Date()) }
+        return target.0
+    }
+
+    /// What the focused field of `app` holds, in numbers, for the bar's suggestions.
+    func fieldState(app: NSRunningApplication) async -> FieldState {
+        let reader = self.reader
+        let known = remembered[app.processIdentifier].flatMap {
+            Date().timeIntervalSince($0.at) < Self.rememberSeconds ? $0.field : nil
+        }
+        return await Task.detached(priority: .utility) {
+            let field = reader.focusedField(app: app) ?? known.flatMap { reader.refreshed($0, in: app) }
+            guard let field else { return FieldState.none }
+            return FieldState(
+                hasField: true, hasDraft: !field.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                hasSelection: !field.selection.isEmpty)
         }.value
     }
 

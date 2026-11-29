@@ -89,6 +89,8 @@ convention = "google"
 # Benchmark data: emails, chats and prompts are long lines of text, not code.
 "bench/fixtures.py" = ["D", "E501", "RUF012"]
 "bench/tasks.py" = ["D", "E501"]
+# The XML parts of a spreadsheet file are fixed strings, not code.
+"src/tzara/jobs/outputs.py" = ["E501"]
 
 # --- Type checking -----------------------------------------------------------
 

@@ -46,6 +46,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             case .idle: ("bubble.left.and.bubble.right", "Tzara", "Ask Tzara")
             case .working: ("ellipsis.bubble", "Tzara is working", "Ask Tzara (working\u{2026})")
             case .ready: ("bubble.left.and.bubble.right.fill", "Tzara has a reply", "Ask Tzara \u{2013} reply ready")
+            case .recording: ("record.circle.fill", "Tzara is recording a meeting", "Tzara \u{2013} recording a meeting")
             }
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: description)
         askItem.title = title

@@ -223,6 +223,7 @@ struct AppsPage: View {
             let more = app.hidden.isEmpty ? "" : ", \(app.hidden.count) not offered"
             return .ready("Connected: \(app.offered.count) tools\(more).")
         }
+        if app.needsSignIn { return .warning("Its sign-in has expired. Press Sign in again.") }
         if app.error == "sign in needed" { return .warning("Press Sign in to finish setting it up.") }
         if let error = app.error { return .warning("Could not connect: \(error)") }
         return reloading ? .connecting : .warning("Not connected.")

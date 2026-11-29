@@ -39,6 +39,28 @@ struct BarBehaviorTests {
         #expect(BarIntent.decide("can you reply with yes?", hasField: true, hasSelection: false, hasDraft: false) == .write)
     }
 
+    @Test func anEditOfTextThatWasNotFoundInAFieldIsStillWritten() {
+        // Outlook and Slack described their composer badly: no field, but the draft was selected or copied.
+        for line in ["make it shorter", "translate this into German", "Translate to English", "fix the grammar", "make this more formal"] {
+            #expect(BarIntent.decide(line, hasField: false, hasSelection: true, hasDraft: false) == .write, "\(line)")
+        }
+        // Without any text to change, a bare edit is not a request to write something from nothing.
+        #expect(BarIntent.decide("make it shorter", hasField: false, hasSelection: false, hasDraft: false) == .chat)
+    }
+
+    @Test func checkingGrammarIsAnEditNotAQuestion() {
+        for line in ["check grammar", "check the spelling", "Please check my grammar"] {
+            #expect(BarIntent.decide(line, hasField: true, hasSelection: false, hasDraft: true) == .write, "\(line)")
+        }
+        #expect(BarIntent.decide("check the weather", hasField: true, hasSelection: false, hasDraft: true) == .chat)
+    }
+
+    @Test func translateIsAlwaysAWriteInAField() {
+        for line in ["translate", "translate to german", "Translate this into French", "please translate it"] {
+            #expect(BarIntent.decide(line, hasField: true, hasSelection: false, hasDraft: true) == .write, "\(line)")
+        }
+    }
+
     @Test func slashWAlwaysWrites() {
         #expect(BarIntent.decide("/w anything", hasField: true, hasSelection: false, hasDraft: false) == .write)
     }
@@ -59,6 +81,11 @@ struct BarBehaviorTests {
             BarLayout.height(hasChip: false, answer: 100, showsInput: true, suggestions: true)
                 == 100 + BarLayout.suggestionHeight + BarLayout.inputHeight + 2 * gap)
         #expect(BarLayout.height(hasChip: false, answer: 100, showsInput: true) == 100 + BarLayout.inputHeight + gap)
+        // The meeting row (Record transcript) sits above the prompt, and goes away while Tzara answers.
+        #expect(
+            BarLayout.height(hasChip: false, answer: nil, showsInput: true, meetingRow: true)
+                == BarLayout.meetingHeight + BarLayout.inputHeight + gap)
+        #expect(BarLayout.height(hasChip: false, answer: 100, showsInput: false, meetingRow: true) == 100)
     }
 }
 

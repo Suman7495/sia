@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import threading
+import time
 from collections.abc import Awaitable, Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,6 +19,7 @@ from mcp.shared.auth import (
     AuthorizationCodeResult,
     OAuthClientInformationFull,
     OAuthClientMetadata,
+    OAuthMetadata,
     OAuthToken,
 )
 
@@ -72,7 +74,10 @@ class TokenFile:
     def _read(self) -> dict[str, dict[str, Any]]:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
         except (OSError, ValueError):
+            logger.warning("the sign-in file could not be read: signing in again may be needed")
             return {}
         return data if isinstance(data, dict) else {}
 
@@ -82,7 +87,10 @@ class TokenFile:
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, self.MODE)
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(data, handle)
-        temporary.replace(self._path)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, self.MODE)  # a leftover file from a crash may have had another mode
+        temporary.replace(self._path)  # atomic: a reader sees the old file or the new one
 
 
 class AppTokens:
@@ -99,8 +107,34 @@ class AppTokens:
         return OAuthToken.model_validate(saved) if saved else None
 
     async def set_tokens(self, tokens: OAuthToken) -> None:
-        """Save tokens (also called when they are refreshed)."""
+        """Save tokens (also called when they are refreshed), and the moment they run out.
+
+        The SDK works the expiry out from when the token *arrived*, and forgets it on a restart:
+        a day-old access token then looks valid, is refused, and the app asks to sign in again
+        although the refresh token is good. The moment is saved so a restart can refresh first.
+        """
         self._file.put(self._name, "tokens", tokens.model_dump(mode="json", exclude_none=True))
+        if tokens.expires_in:
+            self._file.put(self._name, "expiry", {"at": time.time() + tokens.expires_in})
+        else:
+            self._file.put(self._name, "expiry", {})
+
+    def expires_at(self) -> float | None:
+        """When the saved access token runs out, if that was known when it was saved."""
+        at = (self._file.get(self._name, "expiry") or {}).get("at")
+        return float(at) if isinstance(at, int | float) else None
+
+    def metadata(self) -> OAuthMetadata | None:
+        """The app's sign-in endpoints as found last time, so a refresh knows where to go."""
+        saved = self._file.get(self._name, "metadata")
+        try:
+            return OAuthMetadata.model_validate(saved) if saved else None
+        except ValueError:
+            return None
+
+    def set_metadata(self, metadata: OAuthMetadata) -> None:
+        """Save the app's sign-in endpoints."""
+        self._file.put(self._name, "metadata", metadata.model_dump(mode="json", exclude_none=True))
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
         """The registration of Tzara with this app, if it has been made."""
@@ -110,6 +144,74 @@ class AppTokens:
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
         """Save the registration."""
         self._file.put(self._name, "client", client_info.model_dump(mode="json", exclude_none=True))
+
+
+class StoredTokenProvider(OAuthClientProvider):
+    """The SDK's OAuth handler, made to use what was saved by an earlier run.
+
+    Three things the SDK alone gets wrong after a restart, which made Notion ask to sign in
+    again: it forgets when the access token runs out, it forgets where the token endpoint is
+    (so a refresh goes to a guessed address), and a refused token goes straight to a browser
+    sign-in without trying the refresh token first. Here the saved expiry and endpoints are
+    put back, and a refresh is tried before any sign-in is asked for.
+    """
+
+    EARLY = 60.0  # refresh this many seconds before the token runs out
+
+    _refreshing = False
+    #: Whether a refused token is first tried with the refresh token. Not when the user pressed
+    #: Sign in: that is asked for because what is saved does not work.
+    refresh_first = True
+
+    async def _initialize(self) -> None:
+        await super()._initialize()
+        storage = self.context.storage
+        if not isinstance(storage, AppTokens):
+            return
+        metadata = storage.metadata()
+        if metadata is not None and self.context.oauth_metadata is None:
+            self.context.oauth_metadata = metadata
+        tokens = self.context.current_tokens
+        if tokens is None:
+            return
+        expires = storage.expires_at()
+        expiry = expires - self.EARLY if expires is not None else None
+        if tokens.refresh_token and (expiry is None or expiry <= time.time()):
+            # Run out, or not known to be good. With the token endpoint known, refresh now. With
+            # it not known (a file from before the endpoints were kept) a refresh would go to a
+            # guessed address and, refused there, throw the refresh token away: send the old
+            # token instead, and let the refusal lead to discovery and then to the refresh.
+            expiry = time.time() - 1 if metadata is not None else None
+        self.context.token_expiry_time = expiry
+
+    async def _perform_authorization(self) -> Any:
+        """Before a sign-in in the browser: try the refresh token, once."""
+        if self.refresh_first and self.context.can_refresh_token():
+            logger.info("the app refused the token: trying the refresh token before a sign-in")
+            self._refreshing = True
+            return await self._refresh_token()
+        return await super()._perform_authorization()
+
+    async def _handle_token_response(self, response: Any) -> None:
+        refreshing, self._refreshing = self._refreshing, False
+        if refreshing and response.status_code not in {200, 201}:
+            self.context.clear_tokens()
+            raise NeedsSignIn("sign in needed")  # the refresh token is no good: sign in again
+        await super()._handle_token_response(response)
+        self._remember_endpoints()
+
+    async def _handle_refresh_response(self, response: Any) -> bool:
+        done = await super()._handle_refresh_response(response)
+        if done:
+            self._remember_endpoints()
+        else:
+            logger.info("the refresh token was refused")
+        return done
+
+    def _remember_endpoints(self) -> None:
+        storage = self.context.storage
+        if isinstance(storage, AppTokens) and self.context.oauth_metadata is not None:
+            storage.set_metadata(self.context.oauth_metadata)
 
 
 class CallbackServer:
@@ -206,7 +308,7 @@ class RemoteSignInProvider:
         async def refuse(_url: str) -> None:
             raise NeedsSignIn("sign in needed")
 
-        return self._provider(name, url, refuse, self._nothing)
+        return self._provider(name, url, refuse, self._nothing, refresh_first=True)
 
     def for_signing_in(
         self,
@@ -221,7 +323,7 @@ class RemoteSignInProvider:
         async def callback() -> AuthorizationCodeResult:
             return await server.wait(seconds)
 
-        return self._provider(name, url, opened, callback)
+        return self._provider(name, url, opened, callback, refresh_first=False)
 
     @staticmethod
     async def _nothing() -> AuthorizationCodeResult:
@@ -233,6 +335,7 @@ class RemoteSignInProvider:
         url: str,
         redirect: Callable[[str], Awaitable[None]],
         callback: Callable[[], Awaitable[AuthorizationCodeResult]],
+        refresh_first: bool,
     ) -> OAuthClientProvider:
         metadata = OAuthClientMetadata(
             client_name="Tzara",
@@ -241,13 +344,15 @@ class RemoteSignInProvider:
             response_types=["code"],
             token_endpoint_auth_method="none",
         )
-        return OAuthClientProvider(
+        provider = StoredTokenProvider(
             server_url=url,
             client_metadata=metadata,
             storage=self._file.for_app(name),
             redirect_handler=redirect,
             callback_handler=callback,
         )
+        provider.refresh_first = refresh_first
+        return provider
 
 
 def explain(error: BaseException) -> str:

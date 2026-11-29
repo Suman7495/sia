@@ -91,6 +91,7 @@ class FakeAgent:
         memory: Any = None,
         personal: Any = None,
         mcp: Any = None,
+        jobs: Any = None,
     ) -> None:
         create_error = type(self).create_error
         if create_error is not None:
@@ -168,6 +169,7 @@ class StreamingFakeAgent:
         memory: Any = None,
         personal: Any = None,
         mcp: Any = None,
+        jobs: Any = None,
     ) -> None:
         create_error = type(self).create_error
         if create_error is not None:

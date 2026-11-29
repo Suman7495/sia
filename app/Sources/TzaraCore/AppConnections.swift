@@ -18,10 +18,13 @@ public struct ConnectedApp: Decodable, Equatable, Sendable, Identifiable {
 
     /// Whether it has a Sign in button: its own login, run from Settings.
     public let signIn: Bool
+    /// Its sign-in has expired or was refused: the user has to press Sign in again.
+    public let needsSignIn: Bool
 
     private enum CodingKeys: String, CodingKey {
         case name, connected, error, offered, hidden
         case signIn = "sign_in"
+        case needsSignIn = "needs_sign_in"
     }
 
     public init(from decoder: Decoder) throws {
@@ -32,13 +35,15 @@ public struct ConnectedApp: Decodable, Equatable, Sendable, Identifiable {
         offered = try values.decodeIfPresent([String].self, forKey: .offered) ?? []
         hidden = try values.decodeIfPresent([HiddenTool].self, forKey: .hidden) ?? []
         signIn = try values.decodeIfPresent(Bool.self, forKey: .signIn) ?? false
+        needsSignIn = try values.decodeIfPresent(Bool.self, forKey: .needsSignIn) ?? false
     }
 
     public init(
         name: String, connected: Bool, error: String? = nil, offered: [String] = [],
-        hidden: [HiddenTool] = [], signIn: Bool = false
+        hidden: [HiddenTool] = [], signIn: Bool = false, needsSignIn: Bool = false
     ) {
         self.signIn = signIn
+        self.needsSignIn = needsSignIn
         self.name = name
         self.connected = connected
         self.error = error

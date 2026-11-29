@@ -84,6 +84,9 @@ final class SettingsModel: ObservableObject {
 
     /// The apps Tzara is connected to through MCP.
     let apps: AppsModel
+    /// Background tasks. Forwarded like ``apps``.
+    let tasks: TasksModel
+    private var tasksChanges: AnyCancellable?
     /// Passes the apps' changes on: SwiftUI only watches this object, not the one inside it, so
     /// without this the list would not redraw when an app is added, removed or signed in to.
     private var appsChanges: AnyCancellable?
@@ -108,6 +111,7 @@ final class SettingsModel: ObservableObject {
     ) {
         self.client = client
         apps = AppsModel(client: client)
+        tasks = TasksModel(client: client)
         self.updater = updater
         self.uninstaller = uninstaller
         self.preferences = preferences
@@ -119,6 +123,7 @@ final class SettingsModel: ObservableObject {
         writeKey = writePreferences.key
         self.currentVersion = currentVersion ?? AppVersion("0")!
         appsChanges = apps.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        tasksChanges = tasks.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     /// Looks again at whether macOS has given the permissions, which the user may just have done.

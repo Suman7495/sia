@@ -241,7 +241,7 @@ class TestTools:
                 tool.name: tool for tool in McpTools.create(hub, [config], hub.settings, PROMPTS)
             }
             out = tools["demo__big"].invoke({})
-            assert out.endswith("[shortened]") and len(out) < 400
+            assert "[shortened:" in out and len(out) < 450
         finally:
             hub.close()
 
@@ -417,7 +417,9 @@ class TestPresets:
         from tzara.mcp import McpPresets
 
         presets = {
-            preset.id: preset for preset in McpPresets.all() if preset.id.startswith("microsoft")
+            preset.id: preset
+            for preset in McpPresets.all()
+            if preset.id.startswith("microsoft") and preset.id != "microsoft-365-outlook-drafts"
         }
         assert set(presets) == {
             "microsoft-365-outlook",
@@ -436,6 +438,16 @@ class TestPresets:
             McpConfigFile.with_server([], server)  # the name and fields are allowed
         assert presets["microsoft-365-outlook"].server.args[2:4] == ("--preset", "outlook")
         assert "--org-mode" in presets["microsoft-365-teams"].server.args
+
+    def test_the_drafts_preset_exposes_four_tools_and_none_to_the_chat(self):
+        from tzara.mcp import McpPresets
+
+        preset = next(p for p in McpPresets.all() if p.id == "microsoft-365-outlook-drafts")
+        assert preset.server.allow_actions is False  # the model is never offered its tools
+        assert "--read-only" not in preset.server.args  # drafts need the write scope
+        pattern = preset.server.args[preset.server.args.index("--enabled-tools") + 1]
+        assert "create-draft-email" in pattern and "send" not in pattern
+        McpConfigFile.with_server([], preset.server)
 
     def test_token_apps_say_what_token_and_to_keep_it_read_only(self):
         from tzara.mcp import McpPresets

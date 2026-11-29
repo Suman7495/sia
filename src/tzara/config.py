@@ -1020,8 +1020,8 @@ class McpSettings:
                 "command=update_content, content_updates=[{old_str: the exact old text, "
                 "new_str: the new text}] (fetch the page first to copy the text exactly). To "
                 "restructure: "
-                "command=replace_content with the whole new text. Never create a new page to edit "
-                "one."
+                "command=replace_content, new_str=the whole new text (to delete a line, leave "
+                "it out). Never create a new page to edit one."
             ),
             "notion-create-pages": (
                 "Create a NEW Notion page only when the user asks for a new page. Give "
@@ -1108,6 +1108,12 @@ class WriteSettings:
         gather_words: Pattern for words that mean a writing task needs facts from the web.
         topic_lead: Pattern for the lead of a writing request that comes before its topic.
         near_me: Pattern for "near me", "here": replaced by the place the user is in.
+        translate_request: Pattern for "translate this into German": the language is the group
+            ``language``, empty when none is named.
+        translate_pair: The two languages a translation goes between when none is named: into the
+            second if the text is in the first, else into the first.
+        english_markers: Common English words; if enough of them are in a text it is English.
+        english_marker_hits: How many of those make a text English.
         instruction_starts: Words a field's text may start with that make it an instruction
             ("reply that I agree") rather than a draft to polish.
         sample_count: How many of the user's own earlier texts for that place are shown to the
@@ -1179,6 +1185,7 @@ class WriteSettings:
         "delete", "remove", "add", "insert", "make", "change", "replace", "shorten", "lengthen",
         "rewrite", "rephrase", "translate", "fix", "correct", "capitalize", "capitalise",
         "move", "swap", "expand", "simplify", "soften", "tighten", "rename", "drop", "cut",
+        "clean", "cleanup", "tidy", "format", "reformat", "condense", "reword", "polish",
     )  # fmt: skip
     step_split: str = (
         r"\s*(?:;|,\s*and then\b|\band then\b|,\s*then\b|\bthen\b|,\s*and\b|,|\band\b)\s*"
@@ -1204,6 +1211,15 @@ class WriteSettings:
     near_me: str = (
         r"\b(?:near me|nearby|around me|close to me|in my area|in my city|where i am|here)\b"
     )
+    translate_request: str = (
+        r"^(?:please\s+)?translate\b(?:\s+(?:this|it|that|the\s+(?:email|mail|text|message|draft)))?"
+        r"(?:\s+(?:in)?to|\s+into|\s+in)?\s*(?P<language>[A-Za-z\u00c0-\u017f-]+(?:\s+[A-Za-z]+)?)?\s*[.!]?$"
+    )
+    translate_pair: tuple[str, str] = ("English", "German")
+    english_markers: frozenset[str] = frozenset(
+        {"the", "and", "you", "that", "with", "for", "have", "will", "please", "thanks", "would"}
+    )
+    english_marker_hits: int = 2
     sample_count: int = 3
     max_visible_chars: int = 4000
     max_field_chars: int = 4000
@@ -1219,6 +1235,213 @@ class WriteSettings:
             raise ConfigError("write limits must be positive")
         if self.max_output_chars <= 0:
             raise ConfigError("write limits must be positive")
+
+
+Checklist = Mapping[str, Mapping[str, tuple[str, ...]]]
+"""What a data room holds: each section, and in it each document with its telltale words."""
+
+
+@dataclass(frozen=True)
+class JobSettings:
+    """Settings for tasks that run for minutes or hours in the background (see ``tzara.jobs``).
+
+    Attributes:
+        enabled: Whether tasks can be started.
+        output_dir: Where files a task makes are put; empty means ``~/Documents/Tzara``.
+        approval_seconds: How long a task waits for the user's answer to a question before it
+            gives up (nothing is done without a yes).
+        history: How many finished tasks are kept in the list.
+        chunk_chars: Longest piece of a long text given to the model in one request.
+        page_chars: Most text of one web page given to the model when listing companies.
+        max_rows: Most rows a company list may have, whatever was asked.
+        discovery_queries: Most searches made to find candidate companies.
+        discovery_pages: Most pages read to find candidate companies.
+        contacts_per_company: Most people looked for at one company.
+        contact_roles: Most roles of one request searched at a company.
+        contacts_listed: Most search results about people shown to the model at once.
+        role_filler_words: Words of a job title that do not tell roles apart ("head", "of").
+        save_every: How many companies are done between saves of the spreadsheet, so a stop or a
+            crash keeps what was found.
+        email_pages: Most pages of a company's own site read for e-mail addresses.
+        email_paths: Where on a company's site addresses are usually shown.
+        generic_emails: Names before the @ that belong to a team, not a person.
+        directory_hosts: Sites that list companies but are not a company's own site.
+        action_similarity: How alike two action items of a meeting must be (0 to 1) to count as
+            the same one said twice.
+        max_parallel_tasks: How many tasks run at once (one model serves them all); more wait.
+        model_seconds: How long one request to the model may take before it counts as failed.
+        model_tries: How often a failed request to the model is tried.
+        model_backoff_seconds: How long to wait between two tries.
+        max_failures_in_a_row: Items of one task that may fail one after the other before the
+            task stops (something is wrong with the model or an app, not with the item).
+        notes_title: Title of the data room page made in the notes app.
+        profile_pages: How many pages are read about one company.
+        market_sections: The parts of a market report; each is written in a request of its own,
+            so the small model never writes the whole report at once.
+        mail_sent_tool: Tool that lists a mail folder's messages (Microsoft Graph names). The
+            connected app that offers a tool is the one used for it.
+        mail_inbox_tool: Tool that lists the messages of the whole mailbox.
+        mail_draft_tool: Tool that creates a draft (it never sends).
+        notes_page_tool: Tool that creates a page in the notes app.
+        notion_search_tool: Tool of the notes app that searches its pages.
+        notion_pages: Most pages looked at when a data room is made from the notes app.
+        mail_scan: Most messages read from a folder.
+        followup_days: How far back "contacted" reaches when the request gives no period.
+        followup_sent_words: Pattern for requests about mail the user sent that got no answer
+            ("investors I wrote to who did not reply"); anything else about mail the user has
+            not answered means mail they received.
+        automated_senders: Pattern for addresses of machines (no-reply, notifications, bulk
+            mailers): never followed up and never replied to.
+        max_followups: Most drafts one task makes.
+        followup_batch: How many sent messages are judged in one request to the model.
+        dataroom_suffixes: File types read for their text when a name does not say what a
+            document is.
+        dataroom_files: Most files looked at in one folder.
+        dataroom_read_chars: How much of a file's start is read to tell what it is.
+        dataroom_model_files: Most files whose section the model has to decide.
+        dataroom_checklist: What an investor data room holds: each section, and in it each
+            document with the words that show a file is that document.
+        audio_suffixes: File types that need transcribing before notes can be made.
+        text_suffixes: File types that already are a transcript.
+        transcribe_command: Program that turns an audio file into text on its standard output;
+            ``{audio}`` stands for the file. Empty: audio cannot be transcribed.
+    """
+
+    enabled: bool = True
+    output_dir: str = ""
+    approval_seconds: int = 3600
+    history: int = 50
+    chunk_chars: int = 6000
+    page_chars: int = 5000
+    max_rows: int = 150
+    discovery_queries: int = 8
+    discovery_pages: int = 12
+    contacts_per_company: int = 3
+    contact_roles: int = 4
+    contacts_listed: int = 14
+    role_filler_words: tuple[str, ...] = (
+        "head", "the", "and", "for", "vice", "president", "director", "manager", "chief",
+        "officer", "lead", "senior", "global", "group", "team", "junior", "associate",
+    )  # fmt: skip
+    save_every: int = 5
+    email_pages: int = 8
+    email_paths: tuple[str, ...] = (
+        "", "kontakt", "contact", "impressum", "imprint", "team", "about", "ueber-uns",
+        "about-us", "unternehmen",
+    )  # fmt: skip
+    generic_emails: tuple[str, ...] = (
+        "info", "kontakt", "contact", "office", "mail", "hello", "hallo", "sales", "vertrieb",
+        "support", "service", "hr", "jobs", "karriere", "career", "careers", "press", "presse",
+        "marketing", "team", "admin", "post", "empfang", "bewerbung", "datenschutz", "privacy",
+        "legal", "impressum", "welcome", "enquiries", "inquiries", "webmaster", "einkauf",
+    )  # fmt: skip
+    directory_hosts: tuple[str, ...] = (
+        "linkedin.com", "xing.com", "northdata.de", "crunchbase.com", "wikipedia.org",
+        "facebook.com", "instagram.com", "twitter.com", "x.com", "kompass.com", "firmenwissen.de",
+        "dnb.com", "zoominfo.com", "glassdoor.com", "indeed.com", "kununu.com", "yelp.com",
+        "wlw.de", "europages.com", "f6s.com", "pitchbook.com", "bloomberg.com", "reuters.com",
+    )  # fmt: skip
+    action_similarity: float = 0.85
+    max_parallel_tasks: int = 2
+    model_seconds: int = 240
+    model_tries: int = 2
+    model_backoff_seconds: float = 1.5
+    max_failures_in_a_row: int = 6
+    notes_title: str = "Data Room"
+    profile_pages: int = 2
+    market_sections: tuple[str, ...] = (
+        "Market overview: size, growth and the main segments",
+        "Competitive landscape: who leads, who is rising, how they position themselves",
+        "Gaps and opportunities: what customers are not served well",
+        "Recommended strategy: where to compete and what to do first",
+    )
+    mail_sent_tool: str = "list-mail-folder-messages"
+    mail_inbox_tool: str = "list-mail-messages"
+    mail_draft_tool: str = "create-draft-email"
+    notes_page_tool: str = "notion-create-pages"
+    notion_search_tool: str = "notion-search"
+    notion_pages: int = 60
+    mail_scan: int = 200
+    followup_days: int = 42
+    followup_sent_words: str = (
+        r"\b(?:contacted|wrote to|written to|sent to|emailed|e-mailed|reached out|outreach|"
+        r"pitched|we wrote|i wrote|we sent|i sent|who (?:have not|haven'?t|did not|didn'?t|"
+        r"has not|hasn'?t|never) (?:respond|reply|replied|answer))"
+    )
+    automated_senders: str = (
+        r"(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|notifications?|mailer[-_.]?daemon|postmaster|"
+        r"newsletter|bounce|alerts?|digest|updates?@|news@|marketing@|billing@|invoices?@|"
+        r"@(?:[\w-]+\.)*(?:mailchimp|sendgrid|amazonses|mailgun|sparkpost|hubspotemail|"
+        r"mandrillapp|constantcontact|substack|linkedin|facebookmail|calendly|zoom)\.)"
+    )
+    max_followups: int = 60
+    followup_batch: int = 15
+    dataroom_suffixes: tuple[str, ...] = (".txt", ".md", ".pdf", ".csv", ".json")
+    dataroom_files: int = 1500
+    dataroom_read_chars: int = 600
+    dataroom_model_files: int = 60
+    dataroom_checklist: Checklist = field(
+        default_factory=lambda: {
+            "Corporate": {
+                "Certificate of incorporation": ("incorporation", "articles", "handelsregister"),
+                "Shareholder agreement": ("shareholder", "sha ", "gesellschaftervertrag"),
+                "Board and shareholder minutes": ("minutes", "resolution", "protokoll"),
+            },
+            "Financials": {
+                "Annual accounts": ("annual", "balance sheet", "jahresabschluss"),
+                "Financial model": ("financial model", "forecast", "projections"),
+                "Monthly management accounts": ("management accounts", "p&l", "profit and loss"),
+                "Burn and runway": ("burn", "runway", "cash flow"),
+            },
+            "Cap table and funding": {
+                "Cap table": ("cap table", "captable", "fully diluted"),
+                "Past financing documents": ("term sheet", "safe", "convertible", "spa "),
+                "ESOP plan": ("esop", "vsop", "option plan"),
+            },
+            "Legal": {
+                "Customer contracts": ("customer contract", "master services", "msa"),
+                "Supplier and partner contracts": ("supplier", "partner agreement", "reseller"),
+                "Litigation and compliance": ("litigation", "compliance", "gdpr", "dpa"),
+            },
+            "Intellectual property": {
+                "Patents and trademarks": ("patent", "trademark", "ip assignment"),
+                "Open-source and licences": ("licence", "license", "open source"),
+            },
+            "Product and technology": {
+                "Product overview": ("product", "roadmap", "architecture"),
+                "Security and data protection": ("security", "penetration", "iso 27001", "soc 2"),
+            },
+            "Team": {
+                "Org chart and key hires": ("org chart", "organisation", "organization", "team"),
+                "Employment contracts": ("employment", "arbeitsvertrag", "contractor"),
+            },
+            "Market and customers": {
+                "Market analysis": ("market", "competitor", "landscape"),
+                "Customer list and pipeline": ("customer list", "pipeline", "crm", "arr"),
+            },
+            "Fundraising materials": {
+                "Pitch deck": ("pitch", "deck", "investor presentation"),
+                "Executive summary or one-pager": ("one-pager", "one pager", "executive summary"),
+            },
+        }
+    )
+    audio_suffixes: tuple[str, ...] = (".m4a", ".mp3", ".wav", ".aac", ".mp4", ".mov")
+    text_suffixes: tuple[str, ...] = (".txt", ".md", ".vtt", ".srt")
+    transcribe_command: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Check the limits.
+
+        Raises:
+            ConfigError: If a limit is not positive.
+        """
+        limits = (
+            self.approval_seconds, self.chunk_chars, self.max_rows, self.mail_scan,
+            self.max_parallel_tasks, self.model_seconds, self.model_tries,
+            self.contacts_per_company, self.save_every,
+        )  # fmt: skip
+        if min(limits) <= 0:
+            raise ConfigError("task limits must be positive")
 
 
 @dataclass(frozen=True)
@@ -1240,6 +1463,7 @@ class TzaraConfig:
         screen: What the user was looking at, sent by the Mac app.
         mcp: Connections to other apps through the Model Context Protocol.
         write: Writing into the user's text fields in other apps.
+        jobs: Tasks that run in the background: company lists, data rooms, follow-ups, meetings.
         waiting_seconds: How long the reply may be silent before the user is told what is going
             on, then how much longer before the next note. Reading a long prompt takes many
             seconds on a local model, and a spinner alone looks like a hang.
@@ -1261,6 +1485,7 @@ class TzaraConfig:
     screen: ScreenSettings = field(default_factory=ScreenSettings)
     mcp: McpSettings = field(default_factory=McpSettings)
     write: WriteSettings = field(default_factory=WriteSettings)
+    jobs: JobSettings = field(default_factory=JobSettings)
     waiting_seconds: tuple[float, ...] = (2.0, 10.0, 30.0)
     warmup_message: str = "hi"
 

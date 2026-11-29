@@ -64,6 +64,7 @@ class McpPresets:
                 "Read-only: it cannot send or change anything.",
                 ("--preset", "outlook"),
             ),
+            cls._mail_drafts(),
             cls._microsoft(
                 "microsoft-365-files",
                 "microsoft-365-files",
@@ -124,6 +125,35 @@ class McpPresets:
     def find(cls, preset_id: str) -> McpPreset | None:
         """The preset called ``preset_id``, if there is one."""
         return next((preset for preset in cls.all() if preset.id == preset_id), None)
+
+    MAIL_TOOLS: ClassVar[str] = (
+        "^(list-mail-messages|list-mail-folder-messages|get-mail-message|create-draft-email)$"
+    )
+
+    @classmethod
+    def _mail_drafts(cls) -> McpPreset:
+        """Outlook for Tzara's background tasks: read sent mail, and save drafts. Never sends.
+
+        Only four tools are exposed by the server (``--enabled-tools``) and none is offered to
+        the model in chat (no ``allow_actions``, and the server does not mark them read-only):
+        only a task, after the user's yes, calls them. Not run against a real account in
+        development; the tool names are from the server's own documentation.
+        """
+        return McpPreset(
+            id="microsoft-365-outlook-drafts",
+            title="Outlook: drafts and follow-ups",
+            description=(
+                "For tasks such as follow-ups: reads your sent mail and replies, and saves drafts "
+                "in your mailbox. It never sends. Chat cannot use it; only tasks, after your yes."
+            ),
+            first_use=cls.SIGN_IN,
+            server=McpServerConfig(
+                name="microsoft-365-drafts",
+                command="npx",
+                args=("-y", cls.PACKAGE, "--preset", "mail", "--enabled-tools", cls.MAIL_TOOLS),
+            ),
+            signin_args=("--login",),
+        )
 
     @classmethod
     def _microsoft(

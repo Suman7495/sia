@@ -30,6 +30,9 @@ public enum BarIntent: Equatable, Sendable {
         "make a note", "keep in mind", "don't forget", "do not forget",
     ]
 
+    /// Requests that start like a question ("check ...") but ask for an edit: checked before the questions.
+    static let editOverrides: [String] = ["check grammar", "check spelling", "check the grammar", "check my grammar", "check the spelling"]
+
     /// Polite words in front of a request, ignored when deciding.
     static let politeStarts: [String] = ["please ", "can you ", "could you ", "would you ", "will you ", "hey ", "hi ", "ok ", "so "]
 
@@ -50,9 +53,14 @@ public enum BarIntent: Equatable, Sendable {
         var line = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if line.hasPrefix("/w") { return .write }
         while let polite = politeStarts.first(where: line.hasPrefix) { line.removeFirst(polite.count) }
-        if questionStarts.contains(where: line.hasPrefix) { return .chat }
-        let clearlyText = strongStarts.contains(where: line.hasPrefix) || writeWords.contains { line.contains($0) }
-        if !hasField { return clearlyText ? .write : .chat }
+        let isEdit = editOverrides.contains(where: line.hasPrefix)
+        if !isEdit, questionStarts.contains(where: line.hasPrefix) { return .chat }
+        let clearlyText = isEdit || strongStarts.contains(where: line.hasPrefix) || writeWords.contains { line.contains($0) }
+        // No field was found, but there is text to change (selected, or just copied): an edit of it is
+        // written, and lands on the clipboard if it cannot be pasted ("make it shorter", "translate").
+        if !hasField {
+            return clearlyText || ((hasSelection || hasDraft) && writeStarts.contains(where: line.hasPrefix)) ? .write : .chat
+        }
         let asksForText = clearlyText || writeStarts.contains(where: line.hasPrefix)
         // A question mark in a field is a question, unless it plainly asks for text.
         return line.hasSuffix("?") && !asksForText ? .chat : .write
@@ -67,6 +75,8 @@ public enum BarLayout {
     public static let inputHeight: CGFloat = 46
     public static let chipHeight: CGFloat = 26
     public static let suggestionHeight: CGFloat = 32
+    /// The row for recording a meeting: the button, or the running recording.
+    public static let meetingHeight: CGFloat = 44
     public static let gap: CGFloat = 8
     public static let minimumAnswer: CGFloat = 52
     public static let maximumAnswer: CGFloat = 320
@@ -82,10 +92,12 @@ public enum BarLayout {
     /// The whole panel, top to bottom: the response bubble, the suggestions, the prompt pill (with the
     /// chip for what Tzara can see in it). While Tzara answers, only the bubble is shown.
     public static func height(
-        hasChip: Bool, answer: CGFloat?, showsInput: Bool = true, suggestions: Bool = false
+        hasChip: Bool, answer: CGFloat?, showsInput: Bool = true, suggestions: Bool = false,
+        meetingRow: Bool = false
     ) -> CGFloat {
         var parts: [CGFloat] = []
         if let answer { parts.append(answer) }
+        if meetingRow, showsInput { parts.append(meetingHeight) }
         if suggestions, showsInput { parts.append(suggestionHeight) }
         if showsInput { parts.append(inputHeight + (hasChip ? chipHeight : 0)) }
         return parts.reduce(0, +) + gap * CGFloat(max(parts.count - 1, 0))

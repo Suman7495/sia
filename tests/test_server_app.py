@@ -899,3 +899,60 @@ class TestCarryingOnAConversation:
         client, _, _ = build()
         assert client.post("/v1/conversation/resume/999", headers=AUTH).status_code == 404
         assert "id" in client.get("/v1/conversation", headers=AUTH).json()
+
+
+class TestTasks:
+    def test_they_are_listed_with_the_kinds_there_are(self, build):
+        client, _, _ = build()
+        body = client.get("/v1/tasks", headers=AUTH).json()
+        assert body["tasks"] == [] and body["approvals"] == []
+        assert {"leads", "market", "dataroom", "followups", "meeting"} <= set(body["kinds"])
+
+    def test_a_task_is_started_and_its_failure_is_shown(self, build):
+        client, _, _ = build()
+        started = client.post(
+            "/v1/tasks", headers=AUTH, json={"kind": "meeting", "request": "too short"}
+        )
+        assert started.status_code == 202 and started.json()["kind"] == "meeting"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            (task,) = client.get("/v1/tasks", headers=AUTH).json()["tasks"]
+            if task["status"] != "running":
+                break
+            time.sleep(0.02)
+        assert task["status"] == "failed" and task["error"]
+
+    def test_an_unknown_kind_is_a_404(self, build):
+        client, _, _ = build()
+        response = client.post("/v1/tasks", headers=AUTH, json={"kind": "dance", "request": "x"})
+        assert response.status_code == 404
+
+    def test_answers_and_stops_for_nothing_open_are_404(self, build):
+        client, _, _ = build()
+        assert client.post("/v1/approvals/9", headers=AUTH, json={"allow": True}).status_code == 404
+        assert client.post("/v1/tasks/9/stop", headers=AUTH).status_code == 404
+
+    def test_a_question_is_answered_through_the_server(self, build):
+        client, service, _ = build()
+        answers: list[bool] = []
+        thread = threading.Thread(
+            target=lambda: answers.append(
+                service._approvals.ask(1, "Send?", "detail", lambda: False)
+            )
+        )
+        thread.start()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            pending = client.get("/v1/tasks", headers=AUTH).json()["approvals"]
+            if pending:
+                break
+            time.sleep(0.02)
+        assert pending[0]["title"] == "Send?"
+        done = client.post(f"/v1/approvals/{pending[0]['id']}", headers=AUTH, json={"allow": True})
+        thread.join(3)
+        assert done.status_code == 204 and answers == [True]
+
+    def test_the_token_is_needed(self, build):
+        client, _, _ = build()
+        assert client.get("/v1/tasks").status_code == 401
+        assert client.post("/v1/tasks", json={"kind": "x", "request": "y"}).status_code == 401

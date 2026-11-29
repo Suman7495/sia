@@ -18,6 +18,8 @@ final class BarState: ObservableObject {
     @Published var answerHeight: CGFloat?
     /// How tall the bubble's content is, measured by the view (0 until it is).
     @Published var contentHeight: CGFloat = 0
+    /// What the text field the user is in holds (numbers only): decides which suggestions are offered.
+    @Published var field = FieldState.none
 }
 
 /// The small bar: the only window a key press opens. It opens beside the mouse pointer, takes a
@@ -29,6 +31,8 @@ final class BarState: ObservableObject {
 @MainActor
 final class BarController {
     let model: ChatModel
+    /// Recording a meeting: offered when the app in front is a call, started and stopped from the bar.
+    let meeting: MeetingRecorderModel
     let state = BarState()
     private let panel: BarPanel
     private let writer: FieldWriter
@@ -47,20 +51,21 @@ final class BarController {
     private(set) var isOpen = false
 
     /// What the menu-bar icon should show about the reply.
-    enum Indicator { case idle, working, ready }
+    enum Indicator { case idle, working, ready, recording }
     var onIndicator: ((Indicator) -> Void)?
     /// Whether a reply or a write is going on, which may be while the bar is hidden.
     var isWorking: Bool { model.phase != .idle || state.writing }
 
     init(client: ChatClient) {
         model = ChatModel(client: client)
+        meeting = MeetingRecorderModel(client: client)
         writer = FieldWriter(client: client)
         panel = BarPanel(contentSize: CGSize(width: BarLayout.width, height: BarLayout.inputHeight))
         panel.isMovableByWindowBackground = true
         panel.onCancel = { [weak self] in self?.escape() }
         let hosting = NSHostingView(
             rootView: BarView(
-                model: model, state: state,
+                model: model, state: state, meeting: meeting,
                 onSubmit: { [weak self] in self?.submit() },
                 onStop: { [weak self] in self?.stop() },
                 onSuggest: { [weak self] in self?.suggest($0) }))
@@ -108,9 +113,20 @@ final class BarController {
             state.$writing.map { _ in () }.eraseToAnyPublisher(),
             state.$contentHeight.map { _ in () }.eraseToAnyPublisher(),
             state.$showExchange.map { _ in () }.eraseToAnyPublisher(),
+            state.$field.map { _ in () }.eraseToAnyPublisher(),
+            meeting.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
         ])
         .sink { [weak self] in DispatchQueue.main.async { self?.layout() } }
         .store(in: &observers)
+        // The menu-bar icon shows a recording even when the bar is away.
+        meeting.$state
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.onIndicator?(self.meeting.isRecording ? .recording : .idle)
+                }
+            }
+            .store(in: &observers)
     }
 
     // MARK: - Showing and hiding
@@ -126,6 +142,7 @@ final class BarController {
         if screenPreferences.enabled, let front { ScreenReader().prepare(front) }
         let reading = screenPreferences.enabled ? ScreenReader().read(copiedSince: copiedSince) : nil
         model.attach(reading, needsPermission: !ScreenReader.isAllowed)
+        meeting.suggestRecording(context: reading)
         record(reading)
         startWatching()
 
@@ -205,7 +222,9 @@ final class BarController {
     /// Enter: write it into the field in the other app, or answer it here.
     private func submit() {
         let text = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isWorking else { return }
+        guard !isWorking else { return }
+        // Enter on an empty line in a text field: write there what fits (a reply, a polished draft).
+        guard !text.isEmpty || state.field.hasField else { return }
         Task { await route(text) }
     }
 
@@ -222,10 +241,14 @@ final class BarController {
         guard let app = targetApp else { return chat() }
         let target = await writer.read(app: app)
         let field = target.field
-        let intent = BarIntent.decide(
-            text, hasField: field != nil,
-            hasSelection: !(field?.selection.isEmpty ?? true),
-            hasDraft: !(field?.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true))
+        let screenSelection = !(model.screen?.selection.isEmpty ?? true)
+        let intent =
+            text.isEmpty && field != nil
+            ? BarIntent.write
+            : BarIntent.decide(
+                text, hasField: field != nil,
+                hasSelection: !(field?.selection.isEmpty ?? true) || screenSelection,
+                hasDraft: !(field?.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true))
         FileLog.shared.info(
             "bar: \(intent == .write ? "write" : "chat") for \(app.localizedName ?? "?"): field \(field?.role ?? "none"), "
                 + "draft \(field?.value.count ?? 0) chars, selection \(field?.selection.count ?? 0), line \(text.split(separator: " ").count) words")
@@ -256,7 +279,17 @@ final class BarController {
         }
     }
 
-    /// A suggestion was pressed: it is a question to answer here, never a write.
+    /// A suggestion was pressed. One made for a text field (translate, shorter) is written into the
+    /// field; the others are questions to answer here, never a write.
+    private func suggest(_ item: Suggestion) {
+        guard !isWorking else { return }
+        if item.writes {
+            model.draft = item.message
+            return submit()
+        }
+        suggest(item.message)
+    }
+
     private func suggest(_ message: String) {
         guard !isWorking else { return }
         state.showExchange = true
@@ -295,10 +328,15 @@ final class BarController {
         if state.answerHeight != answer { state.answerHeight = answer }
         let showsInput = !isWorking
         if state.showsInput != showsInput { state.showsInput = showsInput }
-        let offered = state.showExchange ? model.suggestions : model.screenSuggestions
+        let offered = BarSuggestions.offered(model: model, state: state)
         return BarLayout.height(
             hasChip: model.screen != nil && answer == nil, answer: answer, showsInput: showsInput,
-            suggestions: !offered.isEmpty)
+            suggestions: !offered.isEmpty, meetingRow: showsMeetingRow)
+    }
+
+    /// The Record transcript row: while a meeting is in front, while recording, and while the notes start.
+    private var showsMeetingRow: Bool {
+        meeting.offer != nil || meeting.isRecording || meeting.isBusy || meeting.message != nil
     }
 
     /// Sizes the panel to what it shows, keeping the prompt where it is: the response grows upward.
@@ -357,16 +395,21 @@ final class BarController {
         guard isOpen, screenPreferences.enabled, !reading, !state.writing else { return }
         reading = true
         let since = copiedSince
-        Task.detached(priority: .utility) { [weak self] in
-            let found = ScreenReader().read(copiedSince: since)
-            await self?.finishWatch(found)
+        let app = currentTarget()
+        Task { [weak self] in
+            let found = await Task.detached(priority: .utility) { ScreenReader().read(copiedSince: since) }.value
+            var field = FieldState.none
+            if let app, let writer = self?.writer { field = await writer.fieldState(app: app) }
+            self?.finishWatch(found, field: field)
         }
     }
 
-    private func finishWatch(_ found: ScreenContext?) {
+    private func finishWatch(_ found: ScreenContext?, field: FieldState) {
         reading = false
         guard isOpen else { return }
         model.refresh(found, needsPermission: !ScreenReader.isAllowed)
+        if state.field != field { state.field = field }
+        meeting.suggestRecording(context: found)
         record(found)
     }
 
@@ -387,6 +430,13 @@ final class BarController {
     }
 
     // MARK: - Test aids (command-line flags)
+
+    func attachDemoMeeting() {
+        let context = ScreenContext(
+            app: "Microsoft Teams", window: "Weekly sync | Microsoft Teams", bundle: "com.microsoft.teams2")
+        model.attach(context)
+        meeting.suggestRecording(context: context)
+    }
 
     func attachDemoContext() {
         model.attach(

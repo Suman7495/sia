@@ -281,10 +281,28 @@ struct ScreenReader: Sendable {
             return nil
         }
         let value = Self.text(focused, kAXValueAttribute) ?? ""
+        // A browser's address bar is a text field, but what the user means in it is the page, not text
+        // to put there: never a place to write.
+        guard !Self.isAddressBar(focused, value: value) else {
+            FileLog.shared.info("write: the focused element is an address bar; not a place to write")
+            return nil
+        }
         let selected = Self.selection(of: focused)?.text ?? ""
         return Field(
             element: focused, role: role, value: value,
             selection: String(selected.prefix(ScreenContext.maximumText)), frame: Self.frame(of: focused))
+    }
+
+    /// Words in a field's own label that mark a browser's address or search bar.
+    private static let addressBarLabels = ["address", "omnibox", "location bar", "search or enter", "url"]
+
+    /// Whether `element` is a browser's address bar: its label says so, or what it holds is a web address.
+    private static func isAddressBar(_ element: AXUIElement, value: String) -> Bool {
+        let labels = [kAXDescriptionAttribute, kAXTitleAttribute, kAXPlaceholderValueAttribute, "AXIdentifier"]
+            .compactMap { text(element, $0)?.lowercased() }
+        if labels.contains(where: { label in addressBarLabels.contains(where: label.contains) }) { return true }
+        let held = value.trimmingCharacters(in: .whitespaces).lowercased()
+        return (held.hasPrefix("http://") || held.hasPrefix("https://")) && !held.contains(" ")
     }
 
     /// Whether `field` is still the element that has the keyboard in `app`.
@@ -334,11 +352,36 @@ struct ScreenReader: Sendable {
     }
 
     /// What has the keyboard in `app`, in words with no text, for the log.
-    private func describeFocus(in app: NSRunningApplication) -> String {
+    func describeFocus(in app: NSRunningApplication) -> String {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, Self.answerTimeout)
-        let role = Self.element(root, kAXFocusedUIElementAttribute).flatMap { Self.text($0, kAXRoleAttribute) } ?? "nothing"
-        return "app active \(app.isActive), focused element \(role)"
+        guard let focused = Self.element(root, kAXFocusedUIElementAttribute) else {
+            return "app active \(app.isActive), nothing has the keyboard"
+        }
+        let role = Self.text(focused, kAXRoleAttribute) ?? "?"
+        let subrole = Self.text(focused, kAXSubroleAttribute) ?? "-"
+        let caret = Self.selectedRange(focused) != nil
+        let settable = Self.isSettable(focused, kAXValueAttribute)
+        return "app active \(app.isActive), focused element \(role)/\(subrole), caret \(caret ? "yes" : "no"), "
+            + "value settable \(settable ? "yes" : "no")"
+    }
+
+    /// `field` as it is now, if its element is still alive and sits in the window that has the keyboard
+    /// in `app`: the same compose window the user wrote in a moment ago. Used when the focused element
+    /// is not recognised as a field (the user clicked the window's toolbar, or the app describes its
+    /// composer badly), so that writing goes on in the window they were writing in. `nil` otherwise: a
+    /// remembered field of another window is never written to.
+    func refreshed(_ field: Field, in app: NSRunningApplication) -> Field? {
+        guard Self.text(field.element, kAXRoleAttribute) != nil else { return nil }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, Self.answerTimeout)
+        guard let window = Self.element(root, kAXFocusedWindowAttribute),
+            let fieldWindow = Self.element(field.element, kAXWindowAttribute), CFEqual(window, fieldWindow)
+        else { return nil }
+        let selected = Self.selection(of: field.element)?.text ?? ""
+        return Field(
+            element: field.element, role: field.role, value: Self.text(field.element, kAXValueAttribute) ?? "",
+            selection: String(selected.prefix(ScreenContext.maximumText)), frame: Self.frame(of: field.element))
     }
 
     /// The text of `field` now (for checking what was written), or empty.

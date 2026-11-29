@@ -46,15 +46,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // apps) opens from the menu-bar icon, or here for `--settings`; `--show` opens the bar, which
         // the demo and snapshot flags also need.
         let arguments = CommandLine.arguments
+        // `--record-selftest SECONDS` records the microphone and the system audio for that long, prints
+        // what was heard and where it was saved, then quits: to try the recorder without a meeting.
+        if let flag = arguments.firstIndex(of: "--record-selftest") {
+            let seconds = flag + 1 < arguments.count ? Double(arguments[flag + 1]) ?? 10 : 10
+            Task { @MainActor in exit(await MeetingRecorderSelfTest.run(seconds: seconds)) }
+            return
+        }
         let inBackground = arguments.contains("--background")
         let showsDashboard = arguments.contains("--settings")
-        let showsBar = ["--show", "--demo-screen", "--bar-ask"].contains(where: arguments.contains)
+        let showsBar = ["--show", "--demo-screen", "--demo-meeting", "--bar-ask"].contains(where: arguments.contains)
             || (arguments.contains("--snapshot") && !showsDashboard)
         if !inBackground, showsDashboard {
             // `--page memory|apps|docs|general|context|about` opens that page, for a snapshot.
             let name = arguments.firstIndex(of: "--page").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
             let page: DashboardPage =
                 switch name {
+                case "tasks": .tasks
                 case "memory": .memory
                 case "apps": .apps
                 case "docs": .docs
@@ -68,6 +76,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `--demo-screen` shows a made-up screen context, to check how the chip and buttons look.
         if arguments.contains("--demo-screen") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { bar.attachDemoContext() }
+        }
+        // `--demo-meeting` shows the bar as if a Teams call were in front: the Record transcript button.
+        if arguments.contains("--demo-meeting") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { bar.attachDemoMeeting() }
         }
         // `--probe-screen SECONDS` waits, then says in numbers (never the text) what Tzara reads in
         // the app that is in front, and quits: switch to the app, select something, and look.
@@ -119,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        bar?.meeting.flush()  // a meeting being recorded keeps what was heard so far
         hotkey.stop()
     }
 }

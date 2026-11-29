@@ -45,8 +45,10 @@ from tzara.agent.routing import (
 from tzara.agent.screen import Route, ScreenBlock, ScreenContext, ScreenPage
 from tzara.agent.writer import InlineWriter, WriteRequest, WriteResult
 from tzara.config import TzaraConfig
+from tzara.jobs import JobRunner
 from tzara.mcp import McpHub, McpTool, McpTools
 from tzara.memory import PersonalMemory, Task
+from tzara.tools.jobs import StartTask
 from tzara.tools.memory import MemoryTools
 from tzara.tools.research import Research
 from tzara.tools.screen import ReadScreen
@@ -136,6 +138,7 @@ class Tzara:
         memory: ConversationMemory | None = None,
         personal: PersonalMemory | None = None,
         mcp: McpHub | None = None,
+        jobs: JobRunner | None = None,
     ) -> None:
         """Create the agent.
 
@@ -148,6 +151,8 @@ class Tzara:
             personal: What Tzara knows about the user and has talked about before. Gives it
                 the remember, forget and recall tools. ``None`` means it keeps nothing.
             mcp: The connected apps, whose tools it is given beside its own. ``None`` means none.
+            jobs: Runs long tasks in the background; gives the model the ``start_task`` tool.
+                ``None`` means there are none.
         """
         self._config = config or TzaraConfig()
         write = self._config.write
@@ -199,7 +204,14 @@ class Tzara:
             if self._config.screen.enabled
             else []
         )
-        self._tools = [*web_tools, *system_tools, *memory_tools, *screen_tools, *app_tools]
+        task_tools: list[BaseTool] = (
+            [StartTask(jobs, self._config.prompts.jobs)]
+            if jobs and self._config.jobs.enabled
+            else []
+        )
+        self._tools = [
+            *web_tools, *system_tools, *memory_tools, *screen_tools, *task_tools, *app_tools
+        ]  # fmt: skip
         self._app_names = sorted({tool.server for tool in app_tools if isinstance(tool, McpTool)})
         self._stream: GraphRunStream | None = None
         self._cancel_requested = False

@@ -127,6 +127,20 @@ public final class ChatClient: @unchecked Sendable {
         _ = try await send(path: "/v1/tasks", method: "POST", body: Body(kind: kind, request: request))
     }
 
+    /// Starts a task and returns its id, to follow it with ``task(_:)``.
+    public func startTaskReturningID(kind: String, request: String) async throws -> Int {
+        struct Body: Encodable { let kind: String; let request: String }
+        struct Started: Decodable { let id: Int }
+        return try await decoded(
+            Started.self, path: "/v1/tasks", method: "POST", body: Body(kind: kind, request: request)
+        ).id
+    }
+
+    /// One task as it is now, or `nil` if the server does not know it.
+    public func task(_ id: Int) async throws -> TaskInfo? {
+        try await tasks().tasks.first { $0.id == id }
+    }
+
     /// Stops a running task.
     public func stopTask(_ id: Int) async throws {
         _ = try await send(path: "/v1/tasks/\(id)/stop", method: "POST")

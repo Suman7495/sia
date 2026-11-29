@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let writePreferences = WritePreferences()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MainMenu.install()
         let bar = BarController(client: ChatClient())
         let dashboard = DashboardController(model: bar.model, hotkeyIsActive: { [hotkey] in hotkey.isActive })
         self.bar = bar

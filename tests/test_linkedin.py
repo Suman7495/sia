@@ -115,10 +115,31 @@ class TestConnectionRequests:
             "https://www.linkedin.com/in/jonas-weber",
             "https://www.linkedin.com/in/eva-stein",
         ]  # the weak match is left alone
-        assert all(0 < len(note) <= 200 for _, note, _ in sender.sent)
+        assert all(note == "" for _, note, _ in sender.sent)  # the request only: no message
         assert "3 connection requests sent" in record.summary and sender.closed
         result = sheet_table(Path(record.files[-1]))
         assert [r["Result"] for r in result] == [PROMPTS.result_sent] * 3
+
+    def test_a_note_is_written_only_when_the_request_asks_for_one(self, tmp_path):
+        sender = FakeSender()
+        made = rig(tmp_path, sender)
+        made.run("connect", "Connect with them, with a short note about our robotics OS")
+        assert sender.sent and all(0 < len(note) <= 200 for _, note, _ in sender.sent)
+
+    def test_the_question_says_that_no_message_is_sent(self, tmp_path):
+        sender = FakeSender()
+        made = rig(tmp_path, sender)
+        asked = []
+        original = made.approvals.ask
+
+        def spy(job, title, detail, cancelled):
+            asked.append(detail)
+            return original(job, title, detail, cancelled)
+
+        made.approvals.ask = spy
+        made.run("connect", "Connect with them", answers=(False,))
+        assert PROMPTS.connect_no_note in asked[0]
+        assert not made.model.calls  # the model was not even asked for notes
 
     def test_a_second_run_carries_on_with_the_people_not_asked_yet(self, tmp_path):
         sender = FakeSender()
@@ -183,7 +204,7 @@ class TestConnectionRequests:
         model = ScriptedModel((PROMPTS.connect_note[:30], "Visit https://spam.example now"))
         made = Rig(tmp_path, model, settings=settings(), linkedin=FakeSender())
         lead_sheet(made.outputs.root)
-        made.run("connect", "x")
+        made.run("connect", "x, with a note")
         notes = [n for _, n, _ in made.services.linkedin.sent]  # type: ignore[union-attr]
         assert notes and all(n.startswith("Hi ") and "http" not in n for n in notes)
 

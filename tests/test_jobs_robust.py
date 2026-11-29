@@ -797,6 +797,7 @@ def test_every_kind_is_registered_and_checked_early():
         "dataroom",
         "followups",
         "meeting",
+        "reply",
     }
 
 

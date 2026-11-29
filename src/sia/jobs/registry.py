@@ -11,6 +11,7 @@ from sia.jobs.kinds.followups import FollowUpJob
 from sia.jobs.kinds.leads import LeadsJob
 from sia.jobs.kinds.market import MarketJob
 from sia.jobs.kinds.meeting import MeetingJob
+from sia.jobs.kinds.reply import ReplyJob
 
 
 class JobKinds:
@@ -22,6 +23,7 @@ class JobKinds:
         MarketJob,
         DataRoomJob,
         FollowUpJob,
+        ReplyJob,
         MeetingJob,
     )
 

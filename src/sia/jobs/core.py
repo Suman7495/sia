@@ -483,6 +483,8 @@ class Job(ABC):
 
     kind: ClassVar[str]
     title: ClassVar[str]
+    # A task the user is waiting for (a reply asked from the bar) does not wait behind long ones.
+    interactive: ClassVar[bool] = False
 
     def preflight(self, ctx: JobContext, request: str) -> None:  # noqa: B027
         """Check at once what the task cannot do without (a folder, an app, the web).
@@ -612,7 +614,8 @@ class JobRunner:
     def _run(self, job: Job, context: JobContext) -> None:
         record = context.record
         stopped = self._stops[record.id]
-        while not self._slots.acquire(timeout=0.2):  # waits its turn, and can be stopped there
+        slot = not job.interactive
+        while slot and not self._slots.acquire(timeout=0.2):  # waits its turn; can be stopped there
             if stopped.is_set():
                 self._end(record, "stopped", summary=self._services.prompts.stopped)
                 return
@@ -649,7 +652,8 @@ class JobRunner:
                         record.files.append(str(path))
                 self._end(record, "done", summary=result.summary, progress=1.0)
         finally:
-            self._slots.release()
+            if slot:
+                self._slots.release()
 
     def _with_partial(self, context: JobContext, record: JobRecord, stopped: bool = True) -> str:
         """What a task that ended early says: what was kept, and what was skipped."""

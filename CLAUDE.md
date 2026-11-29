@@ -364,6 +364,26 @@ Long jobs that save hours (company lists, data rooms, follow-ups, meeting notes,
 - **Input Monitoring**: a tap created without the grant receives events only while Sia is in front (the hotkey then works only with the dashboard open). `tccutil reset ListenEvent
   ai.telekinesis.sia.app` and a relaunch asks again. Uninstall does not reset permissions yet.
 
+## Outlook and mail (what live tests showed)
+
+- **Never drive a mail app's window to reply.** Outlook hides its reply box from Accessibility, shows it in several ways, and a reply window holds the quoted email, which counted as the
+  user's draft and was "edited" (the whole body replaced). The bar now answers through the mailbox: `ReplyJob` (`jobs/kinds/reply.py`, kind `reply`, `interactive`: it does not wait behind long tasks,
+  no question is asked: the user pressed the button, and it only saves a draft). `FieldWriter.replyInMailbox` posts it and polls `GET /v1/tasks`. Used when no reply field is open in Outlook,
+  Apple Mail or Outlook on the web; with a reply window open the in-field write still runs, above the quote (`QuotedText`, `ScreenReader.Field.draft/quote`, `moveCaretToStart`).
+- **Finding the open email** (`MailLocator`): messages of one thread share a subject, so the app sends the **selected row** of the list and the **reading pane** (`ScreenReader.readMailView`:
+  the first selected row of a list, and all text outside lists). Scores: subject on screen (required) + sender in the row + the first words of the message's own text in the row or the pane;
+  **a tie is never guessed** ("I could not tell which email you are looking at"). Candidates are the newest `reply_recent_messages` of the **inbox** (not Sent: it matched the user's own reply).
+- **The draft** is made with the mailbox's reply call (`create-reply-draft`, or `create-reply-all-draft` when the instruction says so), so thread, recipient and quote are Microsoft's; then the
+  text is put above the quote with `update-mail-message`. **Graph makes the draft in the email's own format: plain-text mail gives a plain-text draft** (an HTML update of it failed). The email's own
+  text is cut from the thread below it (`mail_quote_pattern`) and the thread is given to the model as background only; recipients, the user's writing samples and the company profile go in too.
+  If the draft cannot be attached it is saved as a new message and the summary says so (and `sia.log` has the reason). `Message.id` comes from `$select=id,...`.
+- **After a job the bar offers "Go to <app>"** (and "Open draft", the draft's `webLink`) among the suggestion pills (`Suggestion.Action`), pops up with "Done: ..." and stays up 2.5 s
+  (`staysUntil`: the app switch that pasting causes used to hide it at once). A chat app without a visible message box gets the paste into whatever has the keyboard (`pasteIntoChat`),
+  bringing the app forward and putting the user back.
+- **Unread, calendar answers, windows**: `mail_unread_pattern`, `automated_subjects` ("Accepted: ..."), the model's `days` counts only if the request names a period.
+- **LinkedIn requests carry no note** unless the request says so (`LinkedInSettings.with_note_pattern`): free accounts have a few notes a month, and most people want the plain request.
+- **Dashboard text boxes had no Cmd+V/C/A/Z**: the app had no Edit menu (a menu-bar app has none); `MainMenu.install` adds one. The bar's own panel handles those keys itself.
+
 ## Meeting recorder (Mac app)
 
 `MeetingRecorderModel` / `MeetingRecorder` (SiaApp) + `Transcript.swift` (SiaCore, tested): when the app in front is a call (`MeetingApps`: Teams, Zoom, Meet in a browser,

@@ -184,7 +184,7 @@ struct BarView: View {
     private var inputRow: some View {
         HStack(spacing: 8) {
             Image(systemName: "sparkles").foregroundStyle(.secondary)
-            TextField("Ask, or say what to write\u{2026}", text: $model.draft)
+            TextField("What do you need help with?", text: $model.draft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .focused($focused)
@@ -238,6 +238,16 @@ enum BarSuggestions {
     @MainActor static func offered(model: ChatModel, state: BarState) -> [Suggestion] {
         if state.showExchange { return model.suggestions }
         guard model.phase == .idle else { return model.screenSuggestions }
+        // Just after a job: first a button to the place it was done for, in the row the other buttons are in.
+        let after = state.goTo.map { target -> [Suggestion] in
+            var buttons = [Suggestion(label: "Go to \(target.name)", message: "", action: .goToApp)]
+            if target.link != nil { buttons.append(Suggestion(label: "Open draft", message: "", action: .openLink)) }
+            return buttons
+        } ?? []
+        return after + ordinary(model: model, state: state)
+    }
+
+    @MainActor private static func ordinary(model: ChatModel, state: BarState) -> [Suggestion] {
         let inField = Suggestions.forField(state.field)
         // A field with a draft or a selection is for editing it; otherwise an email or chat in front
         // of the user gets its own buttons (summarize, translate, reply), also when no field was found.
@@ -245,7 +255,7 @@ enum BarSuggestions {
         if let screen = model.screen {
             let situation = SituationDetector.detect(screen)
             let offered = Suggestions.forSituation(
-                situation, readsEmail: SituationDetector.showsOneEmail(screen) || screen.actionable)
+                situation, readsEmail: SituationDetector.readsEmail(screen))
             if !offered.isEmpty { return offered }
         }
         return inField.isEmpty ? model.screenSuggestions : inField

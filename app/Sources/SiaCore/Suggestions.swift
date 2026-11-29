@@ -9,11 +9,18 @@ public struct Suggestion: Equatable, Sendable, Identifiable {
     /// Pressing it writes into the text field the user is in (a translation, a shorter draft), instead
     /// of answering in the bar.
     public let writes: Bool
+    /// Not a message but something the bar does itself: take the user to an app, or open a result.
+    public let action: Action?
 
-    public init(label: String, message: String, writes: Bool = false) {
+    public enum Action: Equatable, Sendable {
+        case goToApp, openLink
+    }
+
+    public init(label: String, message: String, writes: Bool = false, action: Action? = nil) {
         self.label = label
         self.message = message
         self.writes = writes
+        self.action = action
     }
 }
 

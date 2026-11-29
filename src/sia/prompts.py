@@ -77,7 +77,9 @@ class JobPrompts:
     step_recap: str = "Writing the follow-up email…"
     step_transcribing: str = "Turning {name} into text…"
 
-    step_connect_plan: str = "Reading the lead sheet and writing the notes…"
+    step_connect_plan: str = "Reading the lead sheet…"
+    step_connect_notes: str = "Writing a note for each person…"
+    connect_no_note: str = "No note or message: only the connection request is sent."
     step_connect_one: str = "Request {number} of {total}: {name}"
     step_connect_wait: str = "Next request in {minutes} min (a slow pace keeps your account safe)"
     connect_note: str = (
@@ -95,8 +97,7 @@ class JobPrompts:
         "From your signed-in Chrome, one request about every {minutes} minutes, at most {cap} a "
         "day, between {start}:00 and {end}:00. It takes about {hours} hours; you can stop it any "
         "time. LinkedIn's terms do not allow automation and an account that sends many requests "
-        "can be restricted: this is slow on purpose.\n\nFirst notes:\n{notes}\n\nThe full "
-        "list is in {file}."
+        "can be restricted: this is slow on purpose.\n\n{notes}\n\nThe full list is in {file}."
     )
     connect_columns: tuple[str, ...] = (
         "Person",
@@ -349,6 +350,50 @@ class JobPrompts:
         "checklist are missing. {organised}"
     )
 
+    step_finding_mail: str = "Finding the email you are looking at…"
+    step_reading_mail: str = "Reading it…"
+    step_writing_reply: str = "Writing the reply…"
+    step_saving_reply: str = "Saving the reply as a draft…"
+    reply_system: str = (
+        "You write the user's reply to ONE email, as the user, ready to send. Answer THAT "
+        "message: respond to what the sender actually asks or says, using the specific details in "
+        "it (dates, times, numbers, names, places). Do not repeat the email back, and do not "
+        "write filler (no 'I hope this finds you well', no praise for its own sake, no 'looking "
+        "forward to exploring synergies'). If it asks something that needs a fact you do not "
+        "have, write a [bracketed placeholder] instead of inventing it. If it only thanks or "
+        "informs, acknowledge the specific point and name the concrete next step, if there is "
+        "one. Write in the language of the email and match its tone (formal or casual). Greet the "
+        "sender the way the email greets (first name for 'Hi', surname for 'Dear Mr'); when it "
+        "went to several people and starts 'Hi all', answer the same way. Two to six sentences, "
+        "no subject line, no quoted text, then a short sign-off with the user's first name if it "
+        "is known below, otherwise no name. The 'earlier in the thread' text is background only: "
+        "never answer it. What the user wants said, if they said, is the main instruction. What "
+        "is known about the user:\n{about}\nWrite only the text of the reply."
+    )
+    reply_style: str = (
+        "\n\nExamples of how the user writes emails (copy the tone, not the content):\n{lines}"
+    )
+    reply_open_source: str = (
+        "What the user wants said: {instruction}\n\nTHE EMAIL TO ANSWER\nFrom: {sender}\n"
+        "Sent {people}\nSubject: {subject}\nReceived: {when}\n\n{text}\n\n"
+        "EARLIER IN THE SAME THREAD (background only):\n{earlier}"
+    )
+    reply_unclear: str = (
+        "I could not tell which email you are looking at. Open it (the subject must be on the "
+        "screen) and try again."
+    )
+    reply_no_tool: str = (
+        'No connected app can answer an email. Add "Outlook: drafts and follow-ups" in Apps and '
+        "sign in."
+    )
+    reply_done: str = (
+        'Done: the reply to {name} ("{subject}") is saved in Outlook, in Drafts. Nothing was sent.'
+    )
+    reply_link_marker: str = "Open:"
+    reply_done_plain: str = (
+        'Done: the reply to {name} ("{subject}") is saved in Outlook, in Drafts, as a new message '
+        "(the app could not attach it to the email). Nothing was sent."
+    )
     plan_followups: str = (
         "Read the request. Reply with JSON: who (the kind of people it is about, in a few words; "
         "empty if any), days (how far back to look, as a number of days; empty if not said), "

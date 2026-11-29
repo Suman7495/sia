@@ -49,7 +49,13 @@ public enum BarIntent: Equatable, Sendable {
     /// bar there to put something in it ("friendlier", "thank her for the gift", "help me reply").
     /// Where no field is found it is written only if it clearly asks for text, and goes to the
     /// clipboard.
-    public static func decide(_ text: String, hasField: Bool, hasSelection: Bool, hasDraft: Bool) -> BarIntent {
+    ///
+    /// `inConversation` is true in a mail or chat app where no field was found (Outlook's list, Slack,
+    /// Teams): there a line that starts like an instruction ("say yes to Tuesday", "decline politely") is
+    /// an instruction for the reply, not a question for the chat.
+    public static func decide(
+        _ text: String, hasField: Bool, hasSelection: Bool, hasDraft: Bool, inConversation: Bool = false
+    ) -> BarIntent {
         var line = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if line.hasPrefix("/w") { return .write }
         while let polite = politeStarts.first(where: line.hasPrefix) { line.removeFirst(polite.count) }
@@ -59,7 +65,8 @@ public enum BarIntent: Equatable, Sendable {
         // No field was found, but there is text to change (selected, or just copied): an edit of it is
         // written, and lands on the clipboard if it cannot be pasted ("make it shorter", "translate").
         if !hasField {
-            return clearlyText || ((hasSelection || hasDraft) && writeStarts.contains(where: line.hasPrefix)) ? .write : .chat
+            let editsText = (hasSelection || hasDraft || inConversation) && writeStarts.contains(where: line.hasPrefix)
+            return clearlyText || editsText ? .write : .chat
         }
         let asksForText = clearlyText || writeStarts.contains(where: line.hasPrefix)
         // A question mark in a field is a question, unless it plainly asks for text.

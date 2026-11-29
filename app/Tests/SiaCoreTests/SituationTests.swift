@@ -50,3 +50,31 @@ import Testing
         #expect(Suggestions.forSituation(.other, readsEmail: true).isEmpty)
     }
 }
+
+@Suite struct InstructionInAMailOrChatAppTests {
+    @Test func anInstructionIsAWriteWhereAConversationIsOpenButNoFieldWasFound() {
+        for line in ["say yes to Tuesday", "decline politely", "tell him I will call tomorrow"] {
+            #expect(BarIntent.decide(line, hasField: false, hasSelection: false, hasDraft: false, inConversation: true) == .write)
+            #expect(BarIntent.decide(line, hasField: false, hasSelection: false, hasDraft: false) == .chat)
+        }
+    }
+
+    @Test func aQuestionIsStillAQuestionThere() {
+        #expect(BarIntent.decide("what is this about?", hasField: false, hasSelection: false, hasDraft: false, inConversation: true) == .chat)
+        #expect(BarIntent.decide("summarize this email", hasField: false, hasSelection: false, hasDraft: false, inConversation: true) == .chat)
+    }
+}
+
+@Suite struct ReadingEmailTests {
+    @Test func aMailAppIsAssumedToShowAnEmailWhateverTheFolderTitle() {
+        let outlook = ScreenContext(app: "Outlook", window: "Inbox \u{2022} All Accounts", bundle: "com.microsoft.Outlook")
+        #expect(SituationDetector.readsEmail(outlook))
+    }
+
+    @Test func aWebMailNeedsASubjectInTheTitle() {
+        let list = ScreenContext(app: "Chrome", window: "Inbox (3) - me@x.com - Gmail", address: "https://mail.google.com/mail/u/0/", bundle: "com.google.Chrome")
+        let open = ScreenContext(app: "Chrome", window: "Invoice 4711 - me@x.com - Gmail", address: "https://mail.google.com/mail/u/0/", bundle: "com.google.Chrome")
+        #expect(!SituationDetector.readsEmail(list))
+        #expect(SituationDetector.readsEmail(open))
+    }
+}

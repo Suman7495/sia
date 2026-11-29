@@ -20,12 +20,16 @@ final class FieldWriter {
         let field: ScreenReader.Field?
         let context: ScreenContext
         let visible: String
+        /// In a mail app: the selected row of the list and the reading pane (see `ScreenReader.MailView`).
+        var mail = ScreenReader.MailView()
     }
 
     enum Outcome { case wrote, copied, failed }
 
     private let client: ChatClient
     private let reader = ScreenReader()
+    /// The address of what the last write made (a reply draft in the web mail), if it made one.
+    private(set) var resultLink: URL?
     /// The last text field found in each app, and when: if the field is not recognised the next time
     /// (the user clicked a toolbar button, or the app describes its composer badly) but the same window
     /// still has the keyboard, writing goes on there.
@@ -53,7 +57,8 @@ final class FieldWriter {
             }
             let context = reader.inspect(app: app)?.context ?? ScreenContext(app: name)
             let visible = String(reader.readVisible(app: app).suffix(ScreenContext.maximumText))
-            return (Target(field: field, context: context, visible: visible), note)
+            let mail = SituationDetector.detect(context) == .email ? reader.readMailView(app: app) : ScreenReader.MailView()
+            return (Target(field: field, context: context, visible: visible, mail: mail), note)
         }.value
         if let note = target.1 { FileLog.shared.info("write: no text field recognised in \(name): \(note)") }
         if let field = target.0.field { remembered[app.processIdentifier] = (field, Date()) }
@@ -70,7 +75,7 @@ final class FieldWriter {
             let field = reader.focusedField(app: app) ?? known.flatMap { reader.refreshed($0, in: app) }
             guard let field else { return FieldState.none }
             return FieldState(
-                hasField: true, hasDraft: !field.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                hasField: true, hasDraft: !field.draft.isEmpty,
                 hasSelection: !field.selection.isEmpty)
         }.value
     }
@@ -82,11 +87,23 @@ final class FieldWriter {
         _ instruction: String, to target: Target, in app: NSRunningApplication,
         status: (String) -> Void, beforePaste: () async -> Void
     ) async -> Outcome {
-        let field = target.field
+        var field = target.field
         let context = target.context
+        resultLink = nil
+        // "Draft a reply" in a mail app with no reply window open: the mailbox is asked, not the window.
+        // The open email is found in it, answered, and saved as a reply draft (thread and quote intact).
+        if field == nil, Self.answersFromMailbox(context) {
+            switch await replyInMailbox(instruction, target: target, status: status) {
+            case .done: return .wrote
+            case .failed(let message):
+                status(message)
+                return .failed
+            case .unavailable: break  // no mailbox connected: write it here, to the clipboard
+            }
+        }
         let body = WriteBody(
             app: context.app, bundle: context.bundle, window: context.window, address: context.address,
-            field: field?.value ?? "", selection: field?.selection ?? "", visible: target.visible,
+            field: field?.draft ?? "", selection: field?.selection ?? "", visible: target.visible,
             instruction: instruction)
         FileLog.shared.info(
             "write: \(context.app); field \(field?.role ?? "none") \(field?.value.count ?? 0) chars, "
@@ -106,8 +123,14 @@ final class FieldWriter {
                 return .failed
             }
             guard let field else {
+                // Chat apps (Slack, Teams...) do not show their message box to Accessibility, but it is
+                // where the keyboard is when the user asks for a reply. The user may have gone off to do
+                // something else meanwhile: the app comes forward for the paste, then they are put back.
+                if SituationDetector.detect(context) == .chat, !written.text.isEmpty {
+                    return await pasteIntoChat(written.text, context: context, app: app, status: status, beforePaste: beforePaste)
+                }
                 Paster.copy(written.text)
-                status("No text field found: copied. Press \u{2318}V to paste.")
+                status("Reply copied. Open the reply, click in it and press \u{2318}V.")
                 FileLog.shared.info("write: no field; text copied to the clipboard")
                 return .copied
             }
@@ -125,8 +148,21 @@ final class FieldWriter {
                 }
                 FileLog.shared.info("write: the user had moved; the field was brought back for the paste")
             }
+            // A reply window holds the email being answered below the user's own text. Never write over it:
+            // a new reply goes above it, and an edited draft is put back in front of it.
+            var text = written.text
+            var replaceAll = written.replaces == "field"
+            if !field.quote.isEmpty, !text.isEmpty {
+                if field.draft.isEmpty {
+                    replaceAll = false
+                    _ = reader.moveCaretToStart(field)
+                    text += "\n\n"
+                } else if replaceAll {
+                    text += "\n\n" + field.quote
+                }
+            }
             await beforePaste()
-            await Paster.insert(written.text, replacingAll: written.replaces == "field")
+            await Paster.insert(text, replacingAll: replaceAll)
             if let returnTo, !returnTo.isTerminated {
                 returnTo.activate(options: [.activateIgnoringOtherApps])  // back to what they were doing
             }
@@ -135,7 +171,7 @@ final class FieldWriter {
             let verified = now.isEmpty ? "unreadable" : (now.contains(sample) ? "yes" : "no")
             FileLog.shared.info(
                 "write: pasted \(written.text.count) chars, replaced \(written.replaces); field shows it: \(verified)")
-            status(written.text.isEmpty ? "Deleted. \u{2318}Z undoes it." : "Written. \u{2318}Z undoes it.")
+            status(written.text.isEmpty ? "Done: deleted. \u{2318}Z undoes it." : "Done: written. \u{2318}Z undoes it.")
             return .wrote
         } catch {
             if Task.isCancelled { return .failed }
@@ -143,6 +179,102 @@ final class FieldWriter {
             status(Self.short(error))
             return .failed
         }
+    }
+
+    /// Mail apps whose open email is answered through the mailbox.
+    private static func answersFromMailbox(_ context: ScreenContext) -> Bool {
+        if ["com.microsoft.Outlook", "com.apple.mail"].contains(context.bundle) { return true }
+        // Outlook on the web is the same mailbox.
+        let host = URL(string: context.address)?.host?.lowercased() ?? ""
+        return ["outlook.office.com", "outlook.office365.com", "outlook.live.com"].contains { host.hasSuffix($0) }
+    }
+
+    private enum MailboxResult { case done, failed(String), unavailable }
+
+    /// Starts a `reply` task on the server and follows it: it finds the open email in the mailbox, writes the
+    /// answer and saves it as a reply draft. The user may carry on elsewhere meanwhile.
+    private func replyInMailbox(
+        _ instruction: String, target: Target, status: (String) -> Void
+    ) async -> MailboxResult {
+        struct Request: Encodable {
+            let instruction: String, window: String, row: String, pane: String, visible: String
+        }
+        let visible = String(target.visible.prefix(ScreenContext.maximumText))
+        FileLog.shared.info(
+            "write: mail view: selected row \(target.mail.row.count) chars, reading pane \(target.mail.pane.count) chars")
+        guard let data = try? JSONEncoder().encode(
+            Request(
+                instruction: instruction, window: target.context.window, row: target.mail.row,
+                pane: String(target.mail.pane.prefix(ScreenContext.maximumText)), visible: visible)),
+            let text = String(data: data, encoding: .utf8)
+        else { return .unavailable }
+        status("Finding the email in your mailbox\u{2026}")
+        do {
+            let id = try await client.startTaskReturningID(kind: "reply", request: text)
+            FileLog.shared.info("write: reply task \(id) started for \(target.context.app)")
+            let started = Date()
+            while Date().timeIntervalSince(started) < 240 {
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return .failed("Stopped.") }
+                guard let task = try await client.task(id) else { continue }
+                if task.isRunning {
+                    if !task.step.isEmpty { status(task.step) }
+                    continue
+                }
+                FileLog.shared.info("write: reply task \(id) \(task.status) in \(Int(Date().timeIntervalSince(started))) s")
+                if task.status == "done" {
+                    var parts = task.summary.components(separatedBy: "\n\n")
+                    if let last = parts.last, last.hasPrefix("Open: "), parts.count > 1 {
+                        resultLink = URL(string: String(last.dropFirst("Open: ".count)).trimmingCharacters(in: .whitespacesAndNewlines))
+                        parts.removeLast()
+                    }
+                    if parts.count > 1 { Paster.copy(parts.dropFirst().joined(separator: "\n\n")) }
+                    status(parts.first ?? "Done: the reply is saved in Drafts.")
+                    return .done
+                }
+                // Not connected to a mailbox: the old way (write it, put it on the clipboard) still helps.
+                if task.error.contains("in Apps") { return .unavailable }
+                return .failed(task.error.isEmpty ? "Could not save the reply." : task.error)
+            }
+            return .failed("That took too long. Check Drafts in your mail app.")
+        } catch {
+            FileLog.shared.info("write: reply task failed to start or follow: \(error.localizedDescription)")
+            return .unavailable
+        }
+    }
+
+    /// Pastes a reply into the message box of a chat app that does not show it to Accessibility: into what
+    /// has the keyboard in the app. If the user has left for another app, it comes forward for the paste and
+    /// they are put back. The text also stays on the clipboard, so Command+V works if the paste missed.
+    private func pasteIntoChat(
+        _ text: String, context: ScreenContext, app: NSRunningApplication,
+        status: (String) -> Void, beforePaste: () async -> Void
+    ) async -> Outcome {
+        let front = NSWorkspace.shared.frontmostApplication
+        var returnTo: NSRunningApplication?
+        if front?.processIdentifier != app.processIdentifier {
+            returnTo = front
+            for _ in 0..<8 {
+                app.activate(options: [.activateIgnoringOtherApps])
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier { break }
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)  // the window gives its box the keyboard again
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+                Paster.copy(text)
+                status("Reply copied: \(context.app) would not come forward. Press \u{2318}V there.")
+                FileLog.shared.info("write: could not bring \(context.app) forward; text left on the clipboard")
+                return .copied
+            }
+        }
+        await beforePaste()
+        await Paster.insert(text, replacingAll: false)
+        Paster.copy(text)
+        if let returnTo, !returnTo.isTerminated { returnTo.activate(options: [.activateIgnoringOtherApps]) }
+        status("Done: reply pasted into \(context.app). If it did not land, press \u{2318}V.")
+        FileLog.shared.info(
+            "write: no field found in a chat app; pasted into what has the keyboard\(returnTo == nil ? "" : " (brought forward, user put back)"); text kept on the clipboard")
+        return .wrote
     }
 
     private static func short(_ error: Error) -> String {
@@ -196,6 +328,8 @@ enum Paster {
 
     /// Command plus a letter, to the app in front. The key is found in the current layout, so it
     /// is right on QWERTY, Dvorak and AZERTY alike.
+    static func pressCommand(_ letter: Character) { press(letter) }
+
     private static func press(_ letter: Character) {
         let code = keyCode(for: letter) ?? (letter == "v" ? 9 : 0)
         let source = CGEventSource(stateID: .hidSystemState)

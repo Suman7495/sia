@@ -1287,6 +1287,8 @@ class LinkedInSettings:
         only_strong: Send only to profiles whose headline shows the person at the company.
         send_without_note: When a note cannot be added (LinkedIn limits notes on free accounts),
             send the request without one; otherwise skip the person.
+        with_note_pattern: Words in a request that ask for a note with each request ("with a
+            note", "personalised"). Without them only the connection request is sent: no message.
         dry_run_pattern: Words in a request that mean "look, but do not click".
         settle_seconds: Seconds to let a LinkedIn page settle before it is read.
         connect_words: What the Connect button says, in the languages of the user's LinkedIn.
@@ -1307,6 +1309,10 @@ class LinkedInSettings:
     note_chars: int = 200
     only_strong: bool = True
     send_without_note: bool = True
+    with_note_pattern: str = (
+        r"\b(?:with (?:a |an |the )?(?:personal |short |custom )?(?:note|message)|"
+        r"add (?:a )?(?:note|message)|personali[sz]ed|mit (?:einer )?(?:nachricht|notiz))\b"
+    )
     dry_run_pattern: str = r"\b(?:dry[- ]?run|test only|just check|do not send|don't send)\b"
     settle_seconds: float = 4.0
     connect_words: tuple[str, ...] = ("connect", "vernetzen", "se connecter", "conectar")
@@ -1403,6 +1409,20 @@ class JobSettings:
             connected app that offers a tool is the one used for it.
         mail_inbox_tool: Tool that lists the messages of the whole mailbox.
         mail_draft_tool: Tool that creates a draft (it never sends).
+        mail_reply_all_tool: Tool that answers the sender and everyone else, as a draft.
+        mail_reply_all_pattern: Words in the user's instruction that ask to answer everyone.
+        mail_inbox_folder: The folder the open email is looked for in (not Sent, not Drafts).
+        mail_reply_tool: Tool that creates a reply to a message as a draft: it keeps the thread,
+            the recipients and the quoted email.
+        mail_update_tool: Tool that changes a message (here: the text of the reply draft).
+        mail_get_tool: Tool that reads one message, with its text.
+        reply_recent_messages: How many of the newest messages are compared with the screen to find
+            the email the user is looking at.
+        reply_body_chars: Most characters of the email's text given to the model.
+        reply_thread_chars: Most characters of the earlier thread given to the model as background.
+        reply_style_samples: How many of the user's own emails are shown as examples of their tone.
+        mail_quote_pattern: Where the quoted earlier mail starts in an email's text.
+        reply_screen_chars: Most characters of the window's text used to find the email.
         notes_page_tool: Tool that creates a page in the notes app.
         notes_where_options: Most pages offered as the place to build the data room in.
         notes_where_queries: What is searched for pages to offer, when the request names none.
@@ -1525,6 +1545,26 @@ class JobSettings:
     mail_sent_tool: str = "list-mail-folder-messages"
     mail_inbox_tool: str = "list-mail-messages"
     mail_draft_tool: str = "create-draft-email"
+    mail_reply_all_tool: str = "create-reply-all-draft"
+    mail_reply_all_pattern: str = (
+        r"\b(?:reply[- ]all|answer (?:to )?(?:everyone|all)|respond to (?:everyone|all)|"
+        r"reply to (?:everyone|all)|antworte? (?:an )?alle[nm]?|allen antworten)\b"
+    )
+    mail_inbox_folder: str = "inbox"
+    mail_reply_tool: str = "create-reply-draft"
+    mail_update_tool: str = "update-mail-message"
+    mail_get_tool: str = "get-mail-message"
+    reply_recent_messages: int = 40
+    reply_body_chars: int = 4000
+    reply_thread_chars: int = 1500
+    reply_style_samples: int = 3
+    mail_quote_pattern: str = (
+        r"^\s*(?:-{2,}\s*(?:original message|urspr\u00fcngliche nachricht|forwarded message)|"
+        r"_{5,}\s*$|"
+        r"(?:from|von|de|da|sent|gesendet|date|datum)\s*:\s*\S|on .{5,200} wrote:\s*$|"
+        r"am .{5,200} schrieb .{0,100}:\s*$|>)"
+    )
+    reply_screen_chars: int = 9000
     notes_page_tool: str = "notion-create-pages"
     notes_where_options: int = 8
     notes_where_queries: tuple[str, ...] = ("fundraising", "investors", "company")

@@ -71,8 +71,13 @@ class LinkedInConnectJob(Job):
             return JobResult(prompts.connect_cap_reached.format(cap=settings.daily_cap))
         batch = fresh[:room]
         why = re.sub(r"\S*/\S+\.xlsx", "", request).strip()
-        for lead in batch:
-            lead.note = self._note(ctx, lead, why)
+        # Only the connection request, with no message, unless the request asks for a note: LinkedIn
+        # limits notes on free accounts, and most people want the plain request.
+        with_notes = bool(re.search(settings.with_note_pattern, request, re.IGNORECASE))
+        if with_notes:
+            ctx.step(prompts.step_connect_notes, 0.05)
+            for lead in batch:
+                lead.note = self._note(ctx, lead, why)
         plan = self._plan(ctx, batch)
         ctx.partial(plan)
         minutes = round((settings.interval_min_seconds + settings.interval_max_seconds) / 120)
@@ -82,7 +87,11 @@ class LinkedInConnectJob(Job):
             start=settings.start_hour,
             end=settings.end_hour,
             hours=max(round(len(batch) * max(minutes, 1) / 60, 1), 0.1),
-            notes="\n".join(f"- {lead.name}: {lead.note}" for lead in batch[:5]),
+            notes=(
+                "\n".join(f"- {lead.name}: {lead.note}" for lead in batch[:5])
+                if with_notes
+                else prompts.connect_no_note
+            ),
             file=plan.name,
         )
         title = prompts.connect_title.format(count=len(batch))

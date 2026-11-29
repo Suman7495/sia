@@ -51,6 +51,18 @@ public enum SituationDetector {
         return .other
     }
 
+    /// Whether an email is probably open. A mail app shows the open message beside the list, under a window
+    /// title that names the folder, so there it is assumed; in a web mail, where the title names the
+    /// subject only for an open message, the title decides.
+    public static func readsEmail(_ context: ScreenContext) -> Bool {
+        if mailBundles.contains(context.bundle) { return true }
+        let host = host(of: context.address)
+        if ["outlook.office.com", "outlook.office365.com", "outlook.live.com"].contains(where: { host.hasSuffix($0) }) {
+            return true
+        }
+        return showsOneEmail(context) || !context.selection.isEmpty
+    }
+
     /// Whether the window shows one email (its subject as the title) and not just a folder.
     public static func showsOneEmail(_ context: ScreenContext) -> Bool {
         let title = context.window.lowercased().trimmingCharacters(in: .whitespaces)

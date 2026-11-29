@@ -3,9 +3,18 @@ import Combine
 import SwiftUI
 import SiaCore
 
+/// Where a finished job points the user: the app it was done for, and a link to the result if there is one.
+struct GoTo {
+    let app: NSRunningApplication
+    let link: URL?
+    var name: String { app.localizedName ?? "the app" }
+}
+
 /// What the bar shows besides the conversation.
 @MainActor
 final class BarState: ObservableObject {
+    /// After a write: a button that takes the user to the app it was written for.
+    @Published var goTo: GoTo?
     /// The prompt is shown: not while Sia is answering or writing, when only the response is.
     @Published var showsInput = true
     /// How a write went ("Writing…", "Written. ⌘Z undoes it."), shown under the input.
@@ -86,7 +95,7 @@ final class BarController {
                 self.copiedSince = NSPasteboard.general.changeCount
                 if self.screenPreferences.enabled { ScreenReader().prepare(app) }
                 // Another app came to the front: the bar steps away until the key brings it back.
-                if self.isOpen, app.bundleIdentifier != Bundle.main.bundleIdentifier { self.hide() }
+                if self.isOpen, app.bundleIdentifier != Bundle.main.bundleIdentifier, Date() > self.staysUntil { self.hide() }
             }
         }
         model.onWorking = { [weak self] in self?.onIndicator?(.working) }
@@ -149,6 +158,7 @@ final class BarController {
         // Opened again while Sia is still answering: the response is shown, not a fresh prompt.
         if model.phase == .idle {
             state.status = nil
+            state.goTo = nil
             state.showExchange = false
             state.answerHeight = nil
             state.contentHeight = 0
@@ -205,7 +215,7 @@ final class BarController {
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isOpen else { return }
+                guard let self, self.isOpen, Date() > self.staysUntil else { return }
                 FileLog.shared.info("bar: click outside")
                 self.hide()
             }
@@ -248,15 +258,17 @@ final class BarController {
             : BarIntent.decide(
                 text, hasField: field != nil,
                 hasSelection: !(field?.selection.isEmpty ?? true) || screenSelection,
-                hasDraft: !(field?.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true))
+                hasDraft: !(field?.draft.isEmpty ?? true),
+                inConversation: SituationDetector.detect(target.context) != .other)
         FileLog.shared.info(
             "bar: \(intent == .write ? "write" : "chat") for \(app.localizedName ?? "?"): field \(field?.role ?? "none"), "
                 + "draft \(field?.value.count ?? 0) chars, selection \(field?.selection.count ?? 0), line \(text.split(separator: " ").count) words")
         if intent == .chat { return chat() }
 
         model.draft = ""
+        state.goTo = nil
         state.writing = true
-        state.status = "Writing\u{2026}"
+        state.status = "Working on it in \(app.localizedName ?? "the app")\u{2026} You can carry on elsewhere."
         writeTask = Task { [weak self] in
             guard let self else { return }
             let outcome = await writer.write(
@@ -269,12 +281,16 @@ final class BarController {
                 })
             if Task.isCancelled { return }
             state.writing = false
-            if outcome == .failed { model.draft = text }  // the user can send it again
+            if outcome == .failed {
+                model.draft = text  // the user can send it again
+            } else {
+                state.goTo = GoTo(app: app, link: writer.resultLink)
+            }
             writeTask = nil
             if isOpen {
                 panel.orderFrontRegardless()  // without taking the keyboard from the field
-            } else if outcome != .wrote {
-                popUp()  // put away meanwhile, and it did not go in: the user must hear how it went
+            } else {
+                popUp()  // done: it comes back, says how it went, and asks what is needed next
             }
         }
     }
@@ -282,6 +298,11 @@ final class BarController {
     /// A suggestion was pressed. One made for a text field (translate, shorter) is written into the
     /// field; the others are questions to answer here, never a write.
     private func suggest(_ item: Suggestion) {
+        switch item.action {
+        case .goToApp: return goToResult()
+        case .openLink: return openResultLink()
+        case nil: break
+        }
         guard !isWorking else { return }
         if item.writes {
             model.draft = item.message
@@ -329,9 +350,27 @@ final class BarController {
         let showsInput = !isWorking
         if state.showsInput != showsInput { state.showsInput = showsInput }
         let offered = BarSuggestions.offered(model: model, state: state)
+        logOffered(offered)
         return BarLayout.height(
             hasChip: model.screen != nil && answer == nil, answer: answer, showsInput: showsInput,
             suggestions: !offered.isEmpty, meetingRow: showsMeetingRow)
+    }
+
+    private var lastOffered = ""
+    /// Until then the bar stays up: it has just popped up with a result, and the app switches that
+    /// caused it (a reply pasted in another app, the user put back) must not put it away again.
+    private var staysUntil = Date.distantPast
+
+    /// Writes what the bar detected and offered to the log (names of buttons, never text), once per change.
+    private func logOffered(_ offered: [Suggestion]) {
+        guard isOpen, !state.showExchange else { return }
+        let situation = model.screen.map { "\(SituationDetector.detect($0))" } ?? "no screen context"
+        let line = "bar offers [\(offered.map(\.label).joined(separator: ", "))]; situation \(situation); "
+            + "field \(state.field.hasField ? "found" : "none")"
+            + (model.screen.map { "; one email open: \(SituationDetector.showsOneEmail($0))" } ?? "")
+        guard line != lastOffered else { return }
+        lastOffered = line
+        FileLog.shared.info(line)
     }
 
     /// The Record transcript row: while a meeting is in front, while recording, and while the notes start.
@@ -354,9 +393,24 @@ final class BarController {
         panel.setFrame(frame, display: true)
     }
 
+    /// "Go to <app>": the app a job was done for comes to the front, and the bar goes away.
+    private func goToResult() {
+        guard let target = state.goTo else { return }
+        hide()
+        target.app.activate(options: [.activateIgnoringOtherApps])
+    }
+
+    /// "Open draft": the result's own address (a draft in the web mail), in the browser.
+    private func openResultLink() {
+        guard let link = state.goTo?.link, link.scheme == "https" else { return }
+        hide()
+        NSWorkspace.shared.open(link)
+    }
+
     /// The answer is ready and the bar had been put away: it comes back where it was, showing the answer,
     /// without taking the keyboard from what the user is doing. A click elsewhere puts it away again.
     private func popUp() {
+        staysUntil = Date().addingTimeInterval(2.5)
         isOpen = true
         layout()
         panel.orderFrontRegardless()  // not makeKey: typing in the other app goes on

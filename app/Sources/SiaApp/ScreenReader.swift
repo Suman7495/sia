@@ -186,8 +186,58 @@ struct ScreenReader: Sendable {
         return collector.text
     }
 
+    /// What a mail app shows about the open email, in two parts: the **selected row** of the message list
+    /// (sender, subject, time and the first words, as the list writes them) and the **reading pane**
+    /// (everything outside the lists). Several messages of a thread share a subject; these two are what
+    /// tell them apart.
+    struct MailView: Sendable {
+        var row = ""
+        var pane = ""
+    }
+
+    func readMailView(app: NSRunningApplication?) -> MailView {
+        guard let app, Self.isAllowed, Self.readable(app) else { return MailView() }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, Self.answerTimeout)
+        guard let window = Self.element(root, kAXFocusedWindowAttribute) ?? Self.element(root, kAXMainWindowAttribute)
+        else { return MailView() }
+        var view = MailView()
+        var found = false
+        var visited = 0
+        Self.selectedRow(in: window, into: &view, found: &found, visited: &visited, started: Date())
+        var pane = VisibleText(limit: ScreenContext.maximumText)
+        Self.collect(window, into: &pane, started: Date(), skipLists: true)
+        view.pane = pane.text
+        return view
+    }
+
+    /// The first selected row of the first list that has one: its text, as the list shows it.
+    private static func selectedRow(
+        in element: AXUIElement, into view: inout MailView, found: inout Bool, visited: inout Int, started: Date
+    ) {
+        guard !found, visited < visibleNodes, Date().timeIntervalSince(started) < 0.6 else { return }
+        visited += 1
+        let role = text(element, kAXRoleAttribute) ?? ""
+        if skippedRoles.contains(role) { return }
+        let kids = children(of: element)
+        if listRoles.contains(role), let row = kids.first(where: isSelected) {
+            var rowText = VisibleText(limit: 1200)
+            collect(row, into: &rowText, started: Date())
+            // The row may itself carry the whole text (its description) when its cells are not exposed.
+            if rowText.text.isEmpty {
+                rowText.add(text(row, kAXDescriptionAttribute) ?? text(row, kAXTitleAttribute) ?? "", cut: 1200)
+            }
+            view.row = rowText.text
+            found = true
+            return
+        }
+        for child in kids { selectedRow(in: child, into: &view, found: &found, visited: &visited, started: started) }
+    }
+
     /// Collects text depth first, which follows the order a person reads in.
-    private static func collect(_ element: AXUIElement, into collector: inout VisibleText, started: Date) {
+    private static func collect(
+        _ element: AXUIElement, into collector: inout VisibleText, started: Date, skipLists: Bool = false
+    ) {
         guard collector.visited < visibleNodes, !collector.isFull,
             Date().timeIntervalSince(started) < visibleSeconds
         else { return }
@@ -200,12 +250,13 @@ struct ScreenReader: Sendable {
             collector.add(found, cut: textPerElement)
             if role != "AXCell" { return }  // a cell can hold more text
         }
+        if skipLists, listRoles.contains(role) { return }
         var children = children(of: element)
         if listRoles.contains(role) {
             let (chosen, others) = (children.filter(isSelected), children.filter { !isSelected($0) })
             children = chosen + others.prefix(max(0, listRows - chosen.count))
         }
-        for child in children { collect(child, into: &collector, started: started) }
+        for child in children { collect(child, into: &collector, started: started, skipLists: skipLists) }
     }
 
     private static func isSelected(_ element: AXUIElement) -> Bool {
@@ -217,6 +268,14 @@ struct ScreenReader: Sendable {
         let app = NSWorkspace.shared.frontmostApplication
         guard var context = inspect(app: app, copiedSince: copiedSince)?.context else { return nil }
         context.visible = String(readVisible(app: app).prefix(ScreenContext.maximumText))
+        // In a mail app the open email is what "this email" means: its list row and reading pane, not the
+        // folder tree and the rest of the list around it.
+        if SituationDetector.detect(context) == .email {
+            let mail = readMailView(app: app)
+            if mail.pane.count > 200 {
+                context.visible = String((mail.row + "\n" + mail.pane).prefix(ScreenContext.maximumText))
+            }
+        }
         return context
     }
 
@@ -249,6 +308,18 @@ struct ScreenReader: Sendable {
         let selection: String
         /// Where it is on the screen (top-left origin), if the app says.
         let frame: CGRect?
+
+        /// What the user wrote: the text without the email quoted below it, if this is a reply.
+        var draft: String { QuotedText.split(value).draft }
+        /// The quoted email under the user's text (empty when this is not a reply).
+        var quote: String { QuotedText.split(value).quote }
+    }
+
+    /// Puts the text cursor at the very start of `field`, so a reply goes above the quoted email.
+    func moveCaretToStart(_ field: Field) -> Bool {
+        var range = CFRange(location: 0, length: 0)
+        guard let value = AXValueCreate(.cfRange, &range) else { return false }
+        return AXUIElementSetAttributeValue(field.element, kAXSelectedTextRangeAttribute as CFString, value) == .success
     }
 
     /// Roles that are text fields.

@@ -90,8 +90,12 @@ jobs:
       - run: make app-test
       - name: Import the signing certificate
         env:
-          SIA_SIGNING_P12: ${{ secrets.SIA_SIGNING_P12 }}
-          SIA_SIGNING_PASSWORD: ${{ secrets.SIA_SIGNING_PASSWORD }}
+          # The secrets were saved as TZARA_* before the rename; either name works.
+          SIA_SIGNING_P12: ${{ secrets.SIA_SIGNING_P12 || secrets.TZARA_SIGNING_P12 }}
+          SIA_SIGNING_PASSWORD: ${{ secrets.SIA_SIGNING_PASSWORD || secrets.TZARA_SIGNING_PASSWORD }}
+          # The certificate's own name. Never make a second one: macOS ties the users' permissions
+          # (Input Monitoring) to this certificate, so the name stays "Tzara Signing".
+          SIA_SIGN_IDENTITY: Tzara Signing
         run: app/scripts/import_signing_identity.sh
       # A release signed ad-hoc would make macOS ask for Input Monitoring again, so refuse it.
       - run: make app-release

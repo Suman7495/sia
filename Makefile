@@ -1,9 +1,14 @@
-.PHONY: install install-latest lock upgrade format lint typecheck test check app app-test app-release dev
+.PHONY: install dev-install install-latest lock upgrade format lint typecheck test check app app-test app-release dev
 
 # Install the exact versions in requirements.lock (what CI and the tests use).
 install:
 	pip install -r requirements.lock
 	pip install --no-deps -e .
+
+# Development install: the above, plus Ollama and the default model (macOS; CI uses `install`).
+# No login job and no app: `make dev` runs those from this checkout.
+dev-install: install
+	sia setup --no-service --no-app
 
 # Install the newest versions pyproject.toml allows, ignoring the lock.
 install-latest:

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import SiaCore
 
@@ -71,21 +72,27 @@ struct BarBehaviorTests {
         #expect(BarLayout.answerHeight(characters: 300, steps: 0) > BarLayout.minimumAnswer)
     }
 
+    /// Heights are sums of whole numbers; compare with a tolerance so a toolchain's floating-point
+    /// handling (the macOS 26 runner reported equal values as unequal) cannot fail a layout test.
+    private func same(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(Double(a) - Double(b)) < 0.001 }
+
     @Test func theBarIsABubbleAPillOfSuggestionsAndAPromptWithGapsBetween() {
         let gap = BarLayout.gap
-        #expect(BarLayout.height(hasChip: true, answer: nil) == BarLayout.inputHeight + BarLayout.chipHeight)
+        #expect(same(BarLayout.height(hasChip: true, answer: nil), BarLayout.inputHeight + BarLayout.chipHeight))
         // While Sia answers, only the response is shown.
-        #expect(BarLayout.height(hasChip: true, answer: 100, showsInput: false) == 100)
+        #expect(same(BarLayout.height(hasChip: true, answer: 100, showsInput: false), 100))
         // Afterwards: the bubble, the suggestions and the prompt, apart.
         #expect(
-            BarLayout.height(hasChip: false, answer: 100, showsInput: true, suggestions: true)
-                == 100 + BarLayout.suggestionHeight + BarLayout.inputHeight + 2 * gap)
-        #expect(BarLayout.height(hasChip: false, answer: 100, showsInput: true) == 100 + BarLayout.inputHeight + gap)
+            same(
+                BarLayout.height(hasChip: false, answer: 100, showsInput: true, suggestions: true),
+                100 + BarLayout.suggestionHeight + BarLayout.inputHeight + 2 * gap))
+        #expect(same(BarLayout.height(hasChip: false, answer: 100, showsInput: true), 100 + BarLayout.inputHeight + gap))
         // The meeting row (Record transcript) sits above the prompt, and goes away while Sia answers.
         #expect(
-            BarLayout.height(hasChip: false, answer: nil, showsInput: true, meetingRow: true)
-                == BarLayout.meetingHeight + BarLayout.inputHeight + gap)
-        #expect(BarLayout.height(hasChip: false, answer: 100, showsInput: false, meetingRow: true) == 100)
+            same(
+                BarLayout.height(hasChip: false, answer: nil, showsInput: true, meetingRow: true),
+                BarLayout.meetingHeight + BarLayout.inputHeight + gap))
+        #expect(same(BarLayout.height(hasChip: false, answer: 100, showsInput: false, meetingRow: true), 100))
     }
 }
 

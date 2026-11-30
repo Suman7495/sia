@@ -44,6 +44,25 @@ class TestGuidanceFromTheBar:
         assert w.mode(WriteRequest(selection="x y", instruction="more formal")) == "edit"
         assert w.mode(WriteRequest(instruction="say no politely")) == "guided"
 
+    def test_a_request_for_a_reply_over_a_draft_is_a_new_reply_not_an_edit(self):
+        w = writer(None)
+        for line in ["Write a reply.", "reply", "please respond to him", "draft a response"]:
+            assert w.mode(WriteRequest(field="thx, ok", instruction=line)) == "guided"
+        # An edit of the draft stays an edit, and a selection is always rewritten.
+        assert w.mode(WriteRequest(field="thx, ok", instruction="make the reply shorter")) == "edit"
+        assert w.mode(WriteRequest(selection="thx", instruction="reply")) == "edit"
+
+    def test_a_translation_that_changes_nothing_says_it_is_already_in_that_language(self):
+        model = RecordingFakeModel.replying(
+            "Thanks, that works for me today.", "Thanks, that works for me today."
+        )
+        result = writer(model).write(
+            WriteRequest(
+                field="Thanks, that works for me today.", instruction="Translate this into English."
+            )
+        )
+        assert not result.changed and "already in English" in result.note
+
     def test_the_request_and_the_text_are_both_in_the_prompt(self):
         model = RecordingFakeModel.replying("See you at 5.", "No, thanks.")
         w = writer(model)

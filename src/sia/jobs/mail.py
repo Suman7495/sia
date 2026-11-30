@@ -47,6 +47,8 @@ class Mailbox:
     """Reads sent and received mail, and makes drafts. It never sends."""
 
     DATE = "%Y-%m-%dT%H:%M:%SZ"
+    #: What is asked of the mailbox about each message.
+    FIELDS = "id,subject,from,receivedDateTime,conversationId,bodyPreview,isRead"
 
     def __init__(self, ctx: JobContext) -> None:
         """Create it.
@@ -122,7 +124,7 @@ class Mailbox:
                 settings.mail_inbox_tool,
                 {
                     "$top": settings.mail_scan * 3,
-                    "$select": "id,subject,from,receivedDateTime,conversationId,bodyPreview,isRead",
+                    "$select": self.FIELDS,
                     # The ordering property comes first in the filter (a rule of Graph).
                     "$filter": f"{since} and isRead eq false" if unread else since,
                     "$orderby": "receivedDateTime desc",
@@ -150,7 +152,7 @@ class Mailbox:
                 {
                     "mailFolder": settings.mail_inbox_folder,
                     "$top": count,
-                    "$select": "id,subject,from,receivedDateTime,conversationId,bodyPreview,isRead",
+                    "$select": self.FIELDS,
                     "$orderby": "receivedDateTime desc",
                 },
             ),
@@ -160,6 +162,39 @@ class Mailbox:
             sender = (item.get("from") or {}).get("emailAddress", {})
             if sender.get("address") and item.get("id"):
                 found.append(self._message(item, sender, str(item.get("receivedDateTime") or "")))
+        return found
+
+    def find(self, subject: str, count: int) -> list[Message]:
+        """Messages anywhere in the mailbox whose subject contains ``subject``.
+
+        The mailbox does the search, so an email older than the newest few is found too. Pass the
+        subject without "Re:"/"Fwd:", which differ from message to message of a thread.
+        """
+        core = subject.strip()[:120].replace("'", "''")
+        if not core:
+            return []
+        settings = self._ctx.settings
+        try:
+            text = self._ctx.call(
+                self._app,
+                settings.mail_inbox_tool,
+                self._arguments(
+                    settings.mail_inbox_tool,
+                    {
+                        "$top": count,
+                        "$select": self.FIELDS,
+                        "$filter": f"contains(subject,'{core}')",
+                    },
+                ),
+            )
+        except JobFailed:
+            return []
+        found = []
+        for item in self._items(text):
+            sender = (item.get("from") or {}).get("emailAddress", {})
+            if sender.get("address") and item.get("id"):
+                found.append(self._message(item, sender, str(item.get("receivedDateTime") or "")))
+        found.sort(key=lambda message: message.when, reverse=True)
         return found
 
     def answered(self, days: int) -> tuple[set[str], set[str]]:

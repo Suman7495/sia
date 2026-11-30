@@ -136,14 +136,70 @@ public struct EmailView: Equatable, Sendable {
     public var from = ""
     public var to = ""
     public var date = ""
+    /// The open message's own text, without the older messages quoted under it.
     public var body = ""
+    /// The older messages of the thread, quoted under the open one (for background, never translated).
+    public var earlier = ""
 
-    public init(subject: String = "", from: String = "", to: String = "", date: String = "", body: String = "") {
+    public init(
+        subject: String = "", from: String = "", to: String = "", date: String = "", body: String = "",
+        earlier: String = ""
+    ) {
         self.subject = subject
         self.from = from
         self.to = to
         self.date = date
         self.body = body
+        self.earlier = earlier
+    }
+
+    /// Whether `selection` is text of this email (whitespace aside): the user highlighted part of it.
+    public static func contains(_ email: EmailView, selection: String) -> Bool {
+        func squeeze(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        let wanted = squeeze(selection)
+        guard !wanted.isEmpty else { return false }
+        let haystack = squeeze([email.subject, email.from, email.body, email.earlier].joined(separator: " "))
+        return haystack.contains(wanted)
+    }
+
+    /// Splits what a reading pane shows into the open message and the thread quoted below it.
+    ///
+    /// Outlook repeats the message's own header ("From:", "Date:", "To:", "Subject:") at the top of the pane and
+    /// writes the same kind of block above every quoted message, so the first block belongs to the open message
+    /// and the second one starts the thread. "On ... wrote:" and "Am ... schrieb:" lines start it as well.
+    public static func splitThread(_ text: String) -> (latest: String, earlier: String) {
+        let lines = text.components(separatedBy: "\n")
+        let labels = ["from", "von"]
+        let companions = ["date", "sent", "to", "datum", "gesendet", "an", "subject", "betreff"]
+        func label(_ line: String) -> String {
+            let trimmed = line.trimmingCharacters(in: .whitespaces).lowercased()
+            guard let colon = trimmed.firstIndex(of: ":") else { return "" }
+            return String(trimmed[..<colon])
+        }
+        var starts: [Int] = []
+        for (index, line) in lines.enumerated() where labels.contains(label(line)) {
+            let nearby = lines[(index + 1)..<min(lines.count, index + 9)].map(label)
+            if nearby.contains(where: companions.contains) { starts.append(index) }
+        }
+        var bodyStart = 0
+        if let first = starts.first, first < 2 {
+            // Own header repeated at the top: the text starts after its Subject value.
+            let afterHeader = lines[first...]
+            if let subject = afterHeader.firstIndex(where: { ["subject", "betreff"].contains(label($0)) }) {
+                let value = lines[subject].contains(": ") && !lines[subject].hasSuffix(":") ? subject : subject + 1
+                bodyStart = min(lines.count, value + 1)
+            }
+            starts.removeFirst()
+        }
+        var cut = starts.first { $0 >= bodyStart } ?? lines.count
+        let quoteLine = lines[bodyStart...].firstIndex { line in
+            let lower = line.trimmingCharacters(in: .whitespaces).lowercased()
+            return (lower.hasPrefix("on ") && lower.hasSuffix(" wrote:")) || (lower.hasPrefix("am ") && lower.hasSuffix(" schrieb:"))
+        }
+        if let quoteLine, quoteLine < cut { cut = quoteLine }
+        let latest = lines[bodyStart..<cut].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rest = lines[cut...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (latest, rest)
     }
 
     public var isEmpty: Bool { body.isEmpty && subject.isEmpty }
@@ -156,6 +212,11 @@ public struct EmailView: Equatable, Sendable {
         if !subject.isEmpty { lines.append("Subject: \(subject)") }
         lines.append("")
         lines.append(body)
+        if !earlier.isEmpty {
+            lines.append("")
+            lines.append("[Older messages of this thread, quoted below the open one; background only]")
+            lines.append(String(earlier.prefix(1500)))
+        }
         return String(lines.joined(separator: "\n").prefix(limit))
     }
 }
@@ -344,7 +405,8 @@ public enum MailParser {
         if let pane = root.first(where: { $0.role == "AXWebArea" && $0.desc.lowercased().contains("reading pane") }) {
             var lines: [String] = []
             body(pane, into: &lines)
-            view.body = TextPieces.join(lines).trimmingCharacters(in: .whitespacesAndNewlines)
+            let pane = TextPieces.join(lines).trimmingCharacters(in: .whitespacesAndNewlines)
+            (view.body, view.earlier) = EmailView.splitThread(pane)
         }
         return view.isEmpty ? nil : view
     }

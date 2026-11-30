@@ -136,7 +136,7 @@ class TestConnectionRequests:
             asked.append(detail)
             return original(job, title, detail, cancelled)
 
-        made.approvals.ask = spy
+        made.approvals.ask = spy  # type: ignore[method-assign]
         made.run("connect", "Connect with them", answers=(False,))
         assert PROMPTS.connect_no_note in asked[0]
         assert not made.model.calls  # the model was not even asked for notes

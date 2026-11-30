@@ -186,54 +186,15 @@ struct ScreenReader: Sendable {
         return collector.text
     }
 
-    /// What a mail app shows about the open email, in two parts: the **selected row** of the message list
-    /// (sender, subject, time and the first words, as the list writes them) and the **reading pane**
-    /// (everything outside the lists). Several messages of a thread share a subject; these two are what
-    /// tell them apart.
+    /// The email a mail app has open, read from the app's own labelled parts (see `MailParser`): its subject,
+    /// sender, date and text. Nothing is guessed from the rest of the window.
     struct MailView: Sendable {
-        var row = ""
-        var pane = ""
+        var email: EmailView?
     }
 
     func readMailView(app: NSRunningApplication?) -> MailView {
         guard let app, Self.isAllowed, Self.readable(app) else { return MailView() }
-        let root = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, Self.answerTimeout)
-        guard let window = Self.element(root, kAXFocusedWindowAttribute) ?? Self.element(root, kAXMainWindowAttribute)
-        else { return MailView() }
-        var view = MailView()
-        var found = false
-        var visited = 0
-        Self.selectedRow(in: window, into: &view, found: &found, visited: &visited, started: Date())
-        var pane = VisibleText(limit: ScreenContext.maximumText)
-        Self.collect(window, into: &pane, started: Date(), skipLists: true)
-        view.pane = pane.text
-        // Outlook names its parts: the clean email (header and body) tells the server which message this is.
-        if let email = readEmail(app: app) { view.pane = email.text(limit: ScreenContext.maximumText) }
-        return view
-    }
-
-    /// The first selected row of the first list that has one: its text, as the list shows it.
-    private static func selectedRow(
-        in element: AXUIElement, into view: inout MailView, found: inout Bool, visited: inout Int, started: Date
-    ) {
-        guard !found, visited < visibleNodes, Date().timeIntervalSince(started) < 0.6 else { return }
-        visited += 1
-        let role = text(element, kAXRoleAttribute) ?? ""
-        if skippedRoles.contains(role) { return }
-        let kids = children(of: element)
-        if listRoles.contains(role), let row = kids.first(where: isSelected) {
-            var rowText = VisibleText(limit: 1200)
-            collect(row, into: &rowText, started: Date())
-            // The row may itself carry the whole text (its description) when its cells are not exposed.
-            if rowText.text.isEmpty {
-                rowText.add(text(row, kAXDescriptionAttribute) ?? text(row, kAXTitleAttribute) ?? "", cut: 1200)
-            }
-            view.row = rowText.text
-            found = true
-            return
-        }
-        for child in kids { selectedRow(in: child, into: &view, found: &found, visited: &visited, started: started) }
+        return MailView(email: readEmail(app: app))
     }
 
     /// Collects text depth first, which follows the order a person reads in.
@@ -274,12 +235,13 @@ struct ScreenReader: Sendable {
         // folder tree and the rest of the list around it.
         switch SituationDetector.detect(context) {
         case .email:
-            let mail = readMailView(app: app)
-            if mail.pane.count > 200 {
-                context.visible = String((mail.row + "\n" + mail.pane).prefix(ScreenContext.maximumText))
-            }
             if let email = readEmail(app: app) {
                 context.visible = email.text(limit: ScreenContext.maximumText)
+                // A selection counts only if it is in the open email: one left in the message list is not
+                // what "this email" means.
+                if !context.selection.isEmpty, !EmailView.contains(email, selection: context.selection) {
+                    context.selection = ""
+                }
             }
         case .chat:
             // The conversation the way the app lists it, newest last: not the sidebar and the rest of the window.

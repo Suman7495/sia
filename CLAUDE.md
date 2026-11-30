@@ -370,9 +370,15 @@ Long jobs that save hours (company lists, data rooms, follow-ups, meeting notes,
   user's draft and was "edited" (the whole body replaced). The bar now answers through the mailbox: `ReplyJob` (`jobs/kinds/reply.py`, kind `reply`, `interactive`: it does not wait behind long tasks,
   no question is asked: the user pressed the button, and it only saves a draft). `FieldWriter.replyInMailbox` posts it and polls `GET /v1/tasks`. Used when no reply field is open in Outlook,
   Apple Mail or Outlook on the web; with a reply window open the in-field write still runs, above the quote (`QuotedText`, `ScreenReader.Field.draft/quote`, `moveCaretToStart`).
-- **Finding the open email** (`MailLocator`): messages of one thread share a subject, so the app sends the **selected row** of the list and the **reading pane** (`ScreenReader.readMailView`:
-  the first selected row of a list, and all text outside lists). Scores: subject on screen (required) + sender in the row + the first words of the message's own text in the row or the pane;
-  **a tie is never guessed** ("I could not tell which email you are looking at"). Candidates are the newest `reply_recent_messages` of the **inbox** (not Sent: it matched the user's own reply).
+- **Finding the open email** (`MailLocator`): the app reads the open email from Outlook's own labelled parts (`MailParser`: subject, sender, date, the message's own text, and the quoted
+  thread apart in `EmailView.earlier`, split by `EmailView.splitThread`) and sends exactly that (`subject`, `from`, `date`, `body`, `earlier`). Nothing is scored against the window text any more:
+  the first version compared the whole window with the newest 40 inbox messages, and the email that was open was not among them, so a list row that merely matched won ("wrong person").
+  The server searches the mailbox for the subject (`Mailbox.find`, `contains(subject,...)`, anywhere in the mailbox), then narrows by sender, then by the start of the text; **two left = no
+  guess** and the user is told. The reply is written from the text the user saw (`body`), the mailbox only gives the id, the recipients and the draft.
+- **A selection counts only inside the open email** (`EmailView.contains`): a row left selected in the list (183 characters) once replaced the open email as the thing to translate.
+- **"open X" is done in code** (`SiaCore/OpenRequest`, `BarController.open`): a web address as written, an installed app by name, any other name as DuckDuckGo's first result (`\name`).
+  The model used to answer with `open_website` on an address it invented. "open this/it/my..." is about the screen and stays chat.
+- **"Write a reply" over a draft is a reply** (`WriteSettings.reply_request`), not an edit of the draft; a translation that changes nothing says "already in English" (`WriteResult.note`).
 - **The draft** is made with the mailbox's reply call (`create-reply-draft`, or `create-reply-all-draft` when the instruction says so), so thread, recipient and quote are Microsoft's; then the
   text is put above the quote with `update-mail-message`. **Graph makes the draft in the email's own format: plain-text mail gives a plain-text draft** (an HTML update of it failed). The email's own
   text is cut from the thread below it (`mail_quote_pattern`) and the thread is given to the model as background only; recipients, the user's writing samples and the company profile go in too.

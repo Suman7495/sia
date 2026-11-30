@@ -763,6 +763,7 @@ class SiaServer:
             "place": result.place,
             "replaces": result.replaces,
             "changed": result.changed,
+            "note": result.note,
         }
 
     async def chat(self, body: ChatRequest) -> StreamingResponse:

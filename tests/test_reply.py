@@ -4,7 +4,7 @@ import json
 from typing import Any, ClassVar
 
 from jobs_helpers import FakeHub, Rig, ScriptedModel
-from sia.jobs.kinds.reply import HtmlText, MailLocator
+from sia.jobs.kinds.reply import HtmlText, MailLocator, OpenMail
 from sia.jobs.mail import Message
 
 
@@ -14,6 +14,15 @@ def message(subject: str, name: str, address: str, preview: str = "", ident: str
     )
 
 
+def found_id(messages: list[Message], mail: "OpenMail") -> str | None:
+    found = MailLocator.best(messages, mail)
+    return found.id if found else None
+
+
+def shown(subject: str, sender: str = "", body: str = "") -> OpenMail:
+    return OpenMail(subject=subject, sender=sender, body=body)
+
+
 class TestFindingTheOpenEmail:
     MESSAGES: ClassVar[list[Message]] = [
         message("Re: Quote for 40 units", "Anna Weber", "anna@acme.com", "Could you send", "A1"),
@@ -21,88 +30,91 @@ class TestFindingTheOpenEmail:
         message("Weekly digest", "News", "news@x.org", "", "N3"),
     ]
 
-    def test_the_subject_on_the_screen_finds_it_and_a_reply_prefix_is_ignored(self):
-        screen = "Inbox\nQuote for 40 units\nAnna Weber  anna@acme.com\nHello, could you send"
-        assert MailLocator.best(self.MESSAGES, screen=screen, window="Inbox").id == "A1"
+    def test_the_subject_finds_it_and_a_reply_prefix_is_ignored(self):
+        assert found_id([self.MESSAGES[2]], shown("Re: Weekly digest")) == "N3"
 
-    def test_no_subject_on_the_screen_means_no_message(self):
-        assert MailLocator.best(self.MESSAGES, screen="Calendar\nToday\nNothing here") is None
-        assert MailLocator.best([], screen="anything") is None
+    def test_the_sender_tells_two_messages_with_one_subject_apart(self):
+        open_mail = shown("Quote for 40 units", "Anna Weber, anna@acme.com")
+        assert found_id(self.MESSAGES, open_mail) == "A1"
+        assert found_id(self.MESSAGES, shown("Quote for 40 units", "bo@other.com")) == "B2"
+
+    def test_an_email_that_is_not_in_the_mailbox_answer_is_no_message(self):
+        assert MailLocator.best(self.MESSAGES, shown("Calendar")) is None
+        assert MailLocator.best([], shown("anything")) is None
+        assert MailLocator.best(self.MESSAGES, shown("")) is None
 
 
-SUBJECT_TEXT = "On-site visit of Telekinesis (meeting address: WeWork, Frankfurt)"
+SUBJECT = "On-site visit of Telekinesis (meeting address: WeWork, Frankfurt)"
 
 
 class TestAThreadWhereEveryMessageHasTheSameSubject:
-    """What Outlook showed: 13 messages of one thread, and one of them selected."""
+    """What Outlook showed: several messages of one thread with one subject."""
 
-    SUBJECT = SUBJECT_TEXT
     THREAD: ClassVar[list[Message]] = [
         message(
             f"AW: {SUBJECT}",
             "Joerg Degener",
             "joerg@merck.com",
-            "Hi all, I really enjoyed my visit to Telekinesis. I found the approach",
+            "Hi all, I really enjoyed my visit to Telekinesis",
             "J1",
         ),
         message(
             f"RE: {SUBJECT}",
             "Prashanth Garapati",
             "prashanth@merck.com",
-            "Dear Suman, Arjun and Wendi, Thank you to you",
+            "Dear Suman, Arjun and Wendi, Thank you",
             "P2",
         ),
         message(
             f"Automatische Antwort: {SUBJECT}",
             "Joerg Degener",
             "joerg@merck.com",
-            "I'm not in the office. I have the day off.",
+            "I'm not in the office.",
             "J3",
         ),
         message(
             f"RE: {SUBJECT}",
             "Andrea Hanefeld",
             "andrea@merck.com",
-            "Hi Prashanth, I plan to take the S6 and will",
+            "Hi Prashanth, I plan to take the S6",
             "A4",
         ),
     ]
-    ROWS: ClassVar[str] = "\n".join(
-        [
-            "Joerg Degener, AW: " + SUBJECT_TEXT + ",   09:41,   "
-            "Hi all, I really enjoyed my visit to Telekinesis. I found the appro…",
-            "Prashanth Garapati, RE: " + SUBJECT_TEXT + ",   27.11.26,   "
-            "Dear Suman, Arjun and Wendi, Thank you to you…",
-            "Joerg Degener, Automatische Antwort: " + SUBJECT_TEXT + ",   27.11.26,   "
-            "I'm not in the office. I have the day off.",
-            "Andrea Hanefeld, RE: " + SUBJECT_TEXT + ",   25.11.26,   "
-            "Hi Prashanth, I plan to take the S6 and will…",
-        ]
-    )
 
-    def row(self, number: int) -> str:
-        return self.ROWS.splitlines()[number]
-
-    def test_the_selected_row_tells_the_messages_of_the_thread_apart(self):
-        for number, expected in enumerate(["J1", "P2", "J3", "A4"]):
-            found = MailLocator.best(self.THREAD, row=self.row(number), screen=self.ROWS)
-            assert found is not None and found.id == expected
-
-    def test_the_reading_pane_decides_when_there_is_no_list(self):
-        pane = (
-            f"AW: {SUBJECT}\nTo:\nHi all,\n"
-            "I really enjoyed my visit to Telekinesis. I found the approach"
+    def test_the_sender_decides(self):
+        found = MailLocator.best(
+            self.THREAD, shown(f"RE: {SUBJECT}", "Prashanth Garapati, prashanth@merck.com")
         )
-        assert MailLocator.best(self.THREAD, pane=pane, window=SUBJECT).id == "J1"
-        other = f"RE: {SUBJECT}\nDear Suman, Arjun and Wendi,\nThank you to you for"
-        assert MailLocator.best(self.THREAD, pane=other, window=SUBJECT).id == "P2"
+        assert found is not None and found.id == "P2"
+
+    def test_the_start_of_the_text_decides_between_two_from_one_sender(self):
+        twice = [
+            message(
+                f"RE: {SUBJECT}",
+                "Joerg Degener",
+                "joerg@merck.com",
+                "Hi all, I really enjoyed my visit",
+                "J1",
+            ),
+            message(
+                f"RE: {SUBJECT}",
+                "Joerg Degener",
+                "joerg@merck.com",
+                "Quick note: the S6 leaves at nine",
+                "J2",
+            ),
+        ]
+        open_mail = shown(
+            f"RE: {SUBJECT}", "Joerg Degener", "Quick note: the S6 leaves at nine, see you"
+        )
+        assert found_id(twice, open_mail) == "J2"
 
     def test_it_never_guesses_between_messages_it_cannot_tell_apart(self):
-        # Only the shared subject is known: two or more messages fit equally well.
-        assert MailLocator.best(self.THREAD, window=self.SUBJECT, screen=self.SUBJECT) is None
-
-
-SUBJECT = TestAThreadWhereEveryMessageHasTheSameSubject.SUBJECT
+        same = [
+            message(f"RE: {SUBJECT}", "Joerg Degener", "joerg@merck.com", "One", "J1"),
+            message(f"RE: {SUBJECT}", "Joerg Degener", "joerg@merck.com", "Two", "J2"),
+        ]
+        assert MailLocator.best(same, shown(f"RE: {SUBJECT}", "Joerg Degener")) is None
 
 
 class TestHtmlText:
@@ -144,10 +156,11 @@ class TestTheReplyTask:
     REQUEST = json.dumps(
         {
             "instruction": "say yes to Tuesday",
-            "window": "Inbox",
-            "row": "Anna Weber, Re: Quote for 40 units, 09:41, Could you send",
-            "pane": "Quote for 40 units\nCan we meet Tuesday?",
-            "visible": "Inbox\nQuote for 40 units\nAnna Weber anna@acme.com",
+            "subject": "Re: Quote for 40 units",
+            "from": "Anna Weber, anna@acme.com",
+            "date": "Today at 09:41",
+            "body": "Can we meet Tuesday?",
+            "earlier": "Earlier we agreed on 40 units.",
         }
     )
 
@@ -165,6 +178,7 @@ class TestTheReplyTask:
             {"outlook": self.TOOLS},
             {
                 "list-mail-folder-messages": graph(TestFindingTheOpenEmail.MESSAGES),
+                "list-mail-messages": graph(TestFindingTheOpenEmail.MESSAGES),
                 "get-mail-message": {
                     "body": {
                         "contentType": "html",
@@ -247,9 +261,8 @@ class TestTheReplyTask:
 
     def test_an_email_that_is_not_on_the_screen_fails_with_what_to_do(self, tmp_path):
         rig, hub = self.rig(tmp_path)
-        request = json.dumps({"instruction": "", "window": "Calendar", "visible": "Today"})
-        record = rig.run("reply", request)
-        assert record.status == "failed" and "Open it" in record.error
+        record = rig.run("reply", json.dumps({"instruction": ""}))
+        assert record.status == "failed" and "Click it" in record.error
         assert hub.made("create-reply-draft") == []
 
     def test_without_a_reply_tool_it_says_so_at_once(self, tmp_path):

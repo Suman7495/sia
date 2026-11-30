@@ -20,7 +20,7 @@ final class FieldWriter {
         let field: ScreenReader.Field?
         let context: ScreenContext
         let visible: String
-        /// In a mail app: the selected row of the list and the reading pane (see `ScreenReader.MailView`).
+        /// In a mail app: the open email, read from the app's own labelled parts (see `ScreenReader.MailView`).
         var mail = ScreenReader.MailView()
     }
 
@@ -114,7 +114,7 @@ final class FieldWriter {
         _ instruction: String, to target: Target, in app: NSRunningApplication,
         status: (String) -> Void, beforePaste: () async -> Void
     ) async -> Outcome {
-        var field = target.field
+        let field = target.field
         let context = target.context
         resultLink = nil
         // "Draft a reply" in a mail app with no reply window open: the mailbox is asked, not the window.
@@ -155,7 +155,7 @@ final class FieldWriter {
                 "write: got \(written.text.count) chars (\(written.mode), \(written.place)) in "
                     + String(format: "%.1f", Date().timeIntervalSince(started)) + " s")
             guard written.changed else {
-                status("I could not apply that edit. Try saying it another way.")
+                status(written.note.isEmpty ? "I could not apply that edit. Try saying it another way." : written.note)
                 FileLog.shared.info("write: the edit changed nothing; the field is left as it was")
                 return .failed
             }
@@ -240,16 +240,19 @@ final class FieldWriter {
         _ instruction: String, target: Target, status: (String) -> Void, compose: Bool = false
     ) async -> MailboxResult {
         struct Request: Encodable {
-            let instruction: String, window: String, row: String, pane: String, visible: String
+            let instruction: String, subject: String, from: String, date: String, body: String, earlier: String
         }
         let kind = compose ? "compose" : "reply"
-        let visible = String(target.visible.prefix(ScreenContext.maximumText))
+        let email = target.mail.email ?? EmailView()
         FileLog.shared.info(
-            "write: mail view: selected row \(target.mail.row.count) chars, reading pane \(target.mail.pane.count) chars")
+            "write: open email: subject \(email.subject.count) chars, from \(email.from.count) chars, text \(email.body.count) chars")
+        if !compose, email.subject.isEmpty {
+            return .failed("I could not read which email is open. Click the email in the list so it shows in the reading pane, then ask again.")
+        }
         guard let data = try? JSONEncoder().encode(
             Request(
-                instruction: instruction, window: target.context.window, row: target.mail.row,
-                pane: String(target.mail.pane.prefix(ScreenContext.maximumText)), visible: visible)),
+                instruction: instruction, subject: email.subject, from: email.from, date: email.date,
+                body: String(email.body.prefix(ScreenContext.maximumText)), earlier: String(email.earlier.prefix(1500)))),
             let text = String(data: data, encoding: .utf8)
         else { return .unavailable }
         status(compose ? "Writing the email\u{2026}" : "Finding the email in your mailbox\u{2026}")

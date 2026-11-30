@@ -200,3 +200,51 @@ struct ConversationReadingTests {
         #expect(chat.messages[0].text == "> Arjun (22.11.26 15:56): lol ya will fix\nDid you see the colours?")
     }
 }
+
+@Suite struct EmailThreadTests {
+    private let pane = """
+        From:
+        Wendi Li < wendi.li@telekinesis.ai
+        >
+        Date:
+        Tuesday, November 24, 2026 at 10:45 AM
+        To:
+        Anne-Sophie < a@start2.group
+        >
+        Subject:
+        Re: Accepted
+        Hi Anne-Sophie,
+        Thank you, we would be delighted.
+        Best,
+        Wendi
+        From:
+        Anne-Sophie < a@start2.group
+        >
+        Date:
+        Monday, November 23, 2026
+        To:
+        Wendi Li < wendi.li@telekinesis.ai
+        >
+        Subject:
+        Accepted
+        Congratulations, you are in.
+        """
+
+    @Test func theOpenMessageIsSeparatedFromTheQuotedThread() {
+        let (latest, earlier) = EmailView.splitThread(pane)
+        #expect(latest == "Hi Anne-Sophie,\nThank you, we would be delighted.\nBest,\nWendi")
+        #expect(earlier.hasPrefix("From:\nAnne-Sophie"))
+        #expect(earlier.contains("Congratulations"))
+    }
+
+    @Test func anEmailWithoutAThreadIsAllLatest() {
+        let (latest, earlier) = EmailView.splitThread("Hello,\nsee you at nine.")
+        #expect(latest == "Hello,\nsee you at nine." && earlier.isEmpty)
+    }
+
+    @Test func aSelectionCountsOnlyInsideTheEmail() {
+        let email = EmailView(subject: "Re: Accepted", from: "Wendi", body: "Hi Anne-Sophie,\nThank you, we would be delighted.")
+        #expect(EmailView.contains(email, selection: "Thank you,   we would"))
+        #expect(!EmailView.contains(email, selection: "Mariya Denysenko, HIS 2026 | Debrief call"))
+    }
+}

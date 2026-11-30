@@ -57,6 +57,7 @@ class WriteResult:
         replaces: ``selection``, ``field`` or ``nothing``: what the text takes the place of.
         changed: Whether an edit changed anything. ``False``: the instruction could not be applied
             and the text must be left as it is (said to the user, not pasted).
+        note: Why nothing changed, as a sentence for the user (empty when something did).
     """
 
     text: str
@@ -64,6 +65,7 @@ class WriteResult:
     place: str
     replaces: str
     changed: bool = True
+    note: str = ""
 
 
 class InlineWriter:
@@ -137,6 +139,12 @@ class InlineWriter:
         """
         if request.instruction.strip():
             has_text = request.selection.strip() or request.field.strip()
+            asks_for_reply = re.search(
+                self._config.write.reply_request, request.instruction, re.IGNORECASE
+            )
+            # "Write a reply" over a draft is a new reply (the draft is only the idea), not an edit.
+            if asks_for_reply and not request.selection.strip():
+                return "guided"
             return "edit" if has_text else "guided"
         if request.selection.strip():
             return "rewrite"
@@ -253,8 +261,27 @@ class InlineWriter:
             else:
                 current = revised
         if current != "" and self._same(current, text):
-            return WriteResult(text, "edit", place, "nothing", changed=False)
+            return WriteResult(
+                text, "edit", place, "nothing", changed=False, note=self._why_unchanged(steps, text)
+            )
         return WriteResult(current, "edit", place, "selection" if selected else "field")
+
+    def _why_unchanged(self, steps: list[str], text: str) -> str:
+        """What to tell the user when an edit left the text as it was.
+
+        A translation of a text that is already in the language asked for is not a failure: say so.
+        """
+        write = self._config.write
+        for step in steps:
+            found = self._translate.match(step.strip())
+            if not found:
+                continue
+            language = (found.group("language") or "").strip() or write.translate_pair[0]
+            words = set(re.findall(r"[a-z]+", text.lower()))
+            is_english = len(words & write.english_markers) >= write.english_marker_hits
+            if language.lower() == write.translate_pair[0].lower() and is_english:
+                return self._config.prompts.write_already.format(language=language)
+        return self._config.prompts.write_unchanged
 
     def _translated(
         self, place: str, context: str, system: str, text: str, language: str

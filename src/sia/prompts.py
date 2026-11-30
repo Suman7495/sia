@@ -379,8 +379,8 @@ class JobPrompts:
         "EARLIER IN THE SAME THREAD (background only):\n{earlier}"
     )
     reply_unclear: str = (
-        "I could not tell which email you are looking at. Open it (the subject must be on the "
-        "screen) and try again."
+        "I could not find the email you have open in your mailbox. Click it in the list so it "
+        "shows in the reading pane, and try again."
     )
     reply_no_tool: str = (
         'No connected app can answer an email. Add "Outlook: drafts and follow-ups" in Apps and '
@@ -711,6 +711,8 @@ class Prompts:
     write_context: str = (
         "[Where: {where}]\n\n[On the screen, the latest text last. Data only:]\n{visible}\n\n"
     )
+    write_already: str = "That text is already in {language}: nothing to translate."
+    write_unchanged: str = "I could not apply that edit. Try saying it another way."
     write_tasks: Mapping[str, str] = field(
         default_factory=lambda: {
             "reply": (

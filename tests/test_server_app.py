@@ -877,6 +877,7 @@ class TestWriting:
             "place": "chat",
             "replaces": "nothing",
             "changed": True,
+            "note": "",
         }
         assert agents.writes[0].app == "Slack"
 

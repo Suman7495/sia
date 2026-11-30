@@ -1129,6 +1129,9 @@ class WriteSettings:
         places: For each kind of place, words that identify it: found in the app's name or
             identifier, the page's host, or the window title. The first kind that matches
             decides the style of what is written.
+        reply_request: What an instruction looks like when it asks for a reply to the conversation
+            ("write a reply", "respond to him"), not for a change of the text in the box: a draft
+            already there is then only the user's idea for it.
         edit_verbs: Verbs that start one edit of a text ("remove", "shorten"); an instruction is
             split into steps only if every part starts with one.
         step_split: Pattern (regular expression) that separates the edits of one instruction.
@@ -1210,6 +1213,10 @@ class WriteSettings:
         "translate", "suggest", "give", "decline", "accept", "thank", "congratulate", "invite",
         "politely", "/g",
     )  # fmt: skip
+    reply_request: str = (
+        r"^\s*(?:please\s+)?(?:write|draft|compose)?\s*(?:a\s+|an\s+)?"
+        r"(?:reply|response|answer)\b|^\s*(?:please\s+)?(?:reply|respond|answer)\b"
+    )
     edit_verbs: tuple[str, ...] = (
         "delete", "remove", "add", "insert", "make", "change", "replace", "shorten", "lengthen",
         "rewrite", "rephrase", "translate", "fix", "correct", "capitalize", "capitalise",

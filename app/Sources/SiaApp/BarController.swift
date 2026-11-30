@@ -240,6 +240,43 @@ final class BarController {
 
     /// The app the user is working in now: the one in front (the bar never takes the front), not the
     /// one that was in front when the bar opened, which they may have left since.
+    /// "open ..." is done here, in code: a web address as written, an installed app by name, any other
+    /// name as the first result of a search. Returns `false` if nothing could be opened (the line then
+    /// goes on as a normal message).
+    private func open(_ request: OpenRequest) -> Bool {
+        let url: URL?
+        switch request {
+        case .website(let address): url = address
+        case .named(let name):
+            if let app = Self.installedApp(named: name) {
+                NSWorkspace.shared.openApplication(at: app, configuration: .init())
+                FileLog.shared.info("bar: opened the app \(app.lastPathComponent)")
+                model.draft = ""
+                hide()
+                return true
+            }
+            url = OpenRequest.firstResult(for: name)
+        }
+        guard let url else { return false }
+        FileLog.shared.info("bar: opened a web page for an open request (\(url.host ?? "?"))")
+        NSWorkspace.shared.open(url)
+        model.draft = ""
+        hide()
+        return true
+    }
+
+    /// An installed app whose name is `name`, ignoring capitals.
+    private static func installedApp(named name: String) -> URL? {
+        let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+        for folder in folders {
+            let apps = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            if let match = apps.first(where: { $0.lowercased() == name + ".app" }) {
+                return URL(fileURLWithPath: folder).appendingPathComponent(match)
+            }
+        }
+        return nil
+    }
+
     private func currentTarget() -> NSRunningApplication? {
         let front = NSWorkspace.shared.frontmostApplication
         if let front, front.bundleIdentifier != Bundle.main.bundleIdentifier { return front }
@@ -247,6 +284,7 @@ final class BarController {
     }
 
     private func route(_ text: String) async {
+        if let request = OpenRequest.parse(text), open(request) { return }
         targetApp = currentTarget()
         guard let app = targetApp else { return chat() }
         let target = await writer.read(app: app)

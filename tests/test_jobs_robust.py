@@ -690,7 +690,7 @@ class TestNotionDataRoom:
             asked.append((title, options, allow_text))
             return original(job, title, detail, options, cancelled, allow_text)
 
-        rig.approvals.choose = spy
+        rig.approvals.choose = spy  # type: ignore[method-assign]
         record = rig.run("dataroom", "Build a data room from our Notion", answers=(1,))
         assert record.status == "done", record.error
         title, options, allow_text = asked[0]
@@ -823,9 +823,9 @@ class TestAppsAddedAfterTheStart:
         rig, hub = TestFollowUps().rig(tmp_path)
         rig.services.hub = None  # the server started with no apps
         assert (
-            JobContext.app_with(SimpleNamespace(services=rig.services), "create-draft-email")
+            JobContext.app_with(SimpleNamespace(services=rig.services), "create-draft-email")  # type: ignore[arg-type]
             is None
         )
-        rig.runner.use_hub(hub)
+        rig.runner.use_hub(hub)  # type: ignore[arg-type]
         context = SimpleNamespace(services=rig.services)
-        assert JobContext.app_with(context, "create-draft-email") is not None
+        assert JobContext.app_with(context, "create-draft-email") is not None  # type: ignore[arg-type]

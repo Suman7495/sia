@@ -58,30 +58,31 @@ class HtmlText(HTMLParser):
 
 @dataclass
 class OpenMail:
-    """What the bar saw of the mail app.
+    """The email the user has open, as the mail app itself labels it.
 
     Attributes:
         instruction: What the user wants said, in their words (may be empty).
-        window: The window's title.
-        row: The selected row of the message list (sender, subject, time, first words).
-        pane: The text of the reading pane: the open message.
-        screen: The rest of the window's text.
+        subject: The subject shown above the open message.
+        sender: Who it is from, as shown ("Name, address").
+        when: The date shown.
+        body: The message's own text, without the quoted thread.
+        earlier: The older messages of the thread, quoted below it.
     """
 
     instruction: str = ""
-    window: str = ""
-    row: str = ""
-    pane: str = ""
-    screen: str = ""
+    subject: str = ""
+    sender: str = ""
+    when: str = ""
+    body: str = ""
+    earlier: str = ""
 
 
 class MailLocator:
-    """Tells which message of the mailbox the user has open, from what the mail app shows.
+    """Finds the mailbox message that is the open email.
 
-    Several messages of a thread have the same subject, so the subject only narrows it down. What
-    tells them apart is the **selected row** of the list (sender, subject, time and the first words
-    of the text, as the list shows them) and the **reading pane** (the open message's own text).
-    Code decides, and a tie is not guessed: the user is told to try again.
+    The mail app says exactly which email is open (subject and sender), so nothing is scored or
+    guessed: the messages with that subject are taken, then the ones from that sender, then the one
+    whose text starts like the open one. If that still leaves two, none is chosen: the user is told.
     """
 
     PREFIX: ClassVar[re.Pattern[str]] = re.compile(
@@ -91,66 +92,35 @@ class MailLocator:
     PREVIEW_WORDS: ClassVar[int] = 7
 
     @classmethod
-    def _norm(cls, text: str) -> str:
-        return " " + " ".join(cls.WORD.findall(text.lower())) + " "
+    def key(cls, subject: str) -> str:
+        """``subject`` without "Re:"/"Fwd:" prefixes, as lower-case words."""
+        return " ".join(cls.WORD.findall(cls.PREFIX.sub("", subject).lower()))
 
     @classmethod
-    def _starts(cls, message: Message) -> str:
-        """The first words of the message's text, normalised (the list and the pane show them)."""
-        return " ".join(cls.WORD.findall(message.preview.lower())[: cls.PREVIEW_WORDS])
-
-    @classmethod
-    def score(cls, message: Message, row: str, pane: str, window: str, screen: str) -> int:
-        """How well ``message`` fits what is shown: 0 if its subject is nowhere on screen."""
-        subject = " ".join(cls.WORD.findall(cls.PREFIX.sub("", message.subject).lower()))
-        shown = cls._norm(f"{window} {row} {pane} {screen}")
-        if not subject or f" {subject} " not in shown:
-            return 0
-        points = 4
+    def _from(cls, message: Message, sender: str) -> bool:
+        """Whether ``sender`` (the text shown in the mail app) names this message's sender."""
+        shown = sender.lower()
+        if message.address and message.address.lower() in shown:
+            return True
         name = " ".join(cls.WORD.findall(message.name.lower()))
-        starts = cls._starts(message)
-        # The selected row is the strongest evidence: its sender and the start of its text.
-        if row:
-            row_text = cls._norm(row)
-            if name and f" {name} " in row_text:
-                points += 6
-            if len(starts) > 12 and f" {starts} " in row_text:
-                points += 10
-            if message.address.lower() in row.lower():
-                points += 2
-        # The reading pane starts with the open message's own text.
-        if pane:
-            head = cls._norm(pane[:900])
-            if len(starts) > 12 and f" {starts} " in head:
-                points += 8
-            if name and f" {name} " in cls._norm(pane[:1500]):
-                points += 2
-        # Only a flat dump of the window: the weakest evidence.
-        if not row and not pane and name and f" {name} " in shown:
-            points += 1
-        return points
+        return bool(name) and f" {name} " in " " + " ".join(cls.WORD.findall(shown)) + " "
 
     @classmethod
-    def best(
-        cls,
-        messages: list[Message],
-        row: str = "",
-        pane: str = "",
-        window: str = "",
-        screen: str = "",
-    ) -> Message | None:
-        """The message the screen shows; ``None`` if none fits or two fit equally well.
+    def _starts(cls, text: str) -> str:
+        return " ".join(cls.WORD.findall(text.lower())[: cls.PREVIEW_WORDS])
 
-        When only one message of the mailbox has this subject there is nothing to tell apart.
-        """
-        scored = [(cls.score(m, row, pane, window, screen), m) for m in messages]
-        scored = [(points, m) for points, m in scored if points > 0]
-        if not scored:
-            return None
-        scored.sort(key=lambda pair: -pair[0])
-        if len(scored) > 1 and scored[0][0] == scored[1][0]:
-            return None
-        return scored[0][1]
+    @classmethod
+    def best(cls, messages: list[Message], mail: OpenMail) -> Message | None:
+        """The message that is ``mail``; ``None`` if none has its subject or two fit equally."""
+        wanted = cls.key(mail.subject)
+        pool = [m for m in messages if wanted and cls.key(m.subject) == wanted]
+        if len(pool) > 1 and mail.sender:
+            pool = [m for m in pool if cls._from(m, mail.sender)] or pool
+        if len(pool) > 1:
+            begin = cls._starts(mail.body)
+            if begin:
+                pool = [m for m in pool if cls._starts(m.preview) == begin] or pool
+        return pool[0] if len(pool) == 1 else None
 
 
 class ReplyJob(Job):
@@ -181,22 +151,19 @@ class ReplyJob(Job):
         """Find the email on the screen, write the reply, and save it as a draft."""
         prompts, settings = ctx.prompts, ctx.settings
         shown = self._parse(request, settings.reply_screen_chars)
+        if not shown.subject:
+            raise JobFailed(prompts.reply_unclear)
         mailbox = Mailbox(ctx)
         ctx.step(prompts.step_finding_mail, 0.1)
         message = MailLocator.best(
-            mailbox.recent(settings.reply_recent_messages),
-            shown.row,
-            shown.pane,
-            shown.window,
-            shown.screen,
+            mailbox.find(MailLocator.PREFIX.sub("", shown.subject), settings.reply_recent_messages),
+            shown,
         )
         if message is None:
+            message = MailLocator.best(mailbox.recent(settings.reply_recent_messages), shown)
+        if message is None:
             raise JobFailed(prompts.reply_unclear)
-        logger.info(
-            "reply task: found the message (row %d chars, pane %d chars)",
-            len(shown.row),
-            len(shown.pane),
-        )
+        logger.info("reply task: found the message with the open email's subject and sender")
         app = ctx.require_app(settings.mail_reply_tool, prompts.reply_no_tool)
 
         ctx.step(prompts.step_reading_mail, 0.3)
@@ -210,8 +177,8 @@ class ReplyJob(Job):
                 people=people or "-",
                 subject=message.subject,
                 when=message.when[:10],
-                text=own or message.preview,
-                earlier=earlier or "-",
+                text=shown.body or own or message.preview,
+                earlier=shown.earlier or earlier or "-",
             ),
         ).strip()
         if not reply:
@@ -234,10 +201,7 @@ class ReplyJob(Job):
 
     @staticmethod
     def _parse(request: str, limit: int) -> OpenMail:
-        """What the bar saw: the instruction, the selected row, the pane and the window's text.
-
-        Plain text (not JSON) is only an instruction.
-        """
+        """What the bar read of the open email. Plain text (not JSON) is only an instruction."""
         try:
             data = json.loads(request)
         except ValueError:
@@ -246,14 +210,15 @@ class ReplyJob(Job):
             return OpenMail(request.strip())
 
         def text(key: str, size: int) -> str:
-            return str(data.get(key) or "")[:size]
+            return str(data.get(key) or "")[:size].strip()
 
         return OpenMail(
-            instruction=text("instruction", 2000).strip(),
-            window=text("window", 400),
-            row=text("row", 1200),
-            pane=text("pane", limit),
-            screen=text("visible", limit),
+            instruction=text("instruction", 2000),
+            subject=text("subject", 400),
+            sender=text("from", 400),
+            when=text("date", 100),
+            body=text("body", limit),
+            earlier=text("earlier", limit),
         )
 
     # -- the mailbox --------------------------------------------------------------------------

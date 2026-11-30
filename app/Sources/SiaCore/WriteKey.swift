@@ -171,8 +171,10 @@ public struct WrittenText: Decodable, Equatable, Sendable {
     public let replaces: String
     /// `false`: the edit could not be applied, so nothing is pasted.
     public let changed: Bool
+    /// Why nothing changed, in a sentence for the user (empty when something did).
+    public let note: String
 
-    private enum CodingKeys: String, CodingKey { case text, mode, place, replaces, changed }
+    private enum CodingKeys: String, CodingKey { case text, mode, place, replaces, changed, note }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -181,6 +183,7 @@ public struct WrittenText: Decodable, Equatable, Sendable {
         place = try values.decode(String.self, forKey: .place)
         replaces = try values.decode(String.self, forKey: .replaces)
         changed = try values.decodeIfPresent(Bool.self, forKey: .changed) ?? true
+        note = try values.decodeIfPresent(String.self, forKey: .note) ?? ""
     }
 }
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from sia.jobs.core import Job
+from sia.jobs.kinds.compose import ComposeJob
 from sia.jobs.kinds.connect import LinkedInConnectJob
 from sia.jobs.kinds.dataroom import DataRoomJob
 from sia.jobs.kinds.followups import FollowUpJob
@@ -24,6 +25,7 @@ class JobKinds:
         DataRoomJob,
         FollowUpJob,
         ReplyJob,
+        ComposeJob,
         MeetingJob,
     )
 

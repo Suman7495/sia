@@ -163,6 +163,7 @@ class FollowUpJob(Job):
                 message.address.lower() in mine
                 or mailbox.automated(message.address)
                 or mailbox.automatic_subject(message.subject)
+                or mailbox.bulk(message)
             ):
                 continue
             if message.conversation and last_answer.get(message.conversation, "") > message.when:

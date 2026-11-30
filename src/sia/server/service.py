@@ -962,6 +962,7 @@ class ChatService:
                 self._mcp_file.parent / "email_patterns.json" if self._mcp_file else None
             ),
             company=(lambda: personal.company.block(config.prompts)) if personal else None,
+            chat_busy=self._lock.locked,
             linkedin=ChromeLinkedIn(config.jobs.linkedin),
             linkedin_log=LinkedInLog(
                 self._mcp_file.parent / "linkedin_sent.json" if self._mcp_file else None

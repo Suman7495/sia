@@ -154,7 +154,7 @@ struct ScreenReader: Sendable {
     // MARK: - The text visible in the window
 
     /// Roles whose contents are chrome, not what the user is reading.
-    private static let skippedRoles: Set<String> = [
+    static let skippedRoles: Set<String> = [
         "AXToolbar", "AXMenuBar", "AXMenu", "AXMenuItem", "AXMenuBarItem", "AXScrollBar",
         "AXSecureTextField", "AXSegmentedControl", "AXPopUpButton", "AXButton", "AXImage",
     ]
@@ -208,6 +208,8 @@ struct ScreenReader: Sendable {
         var pane = VisibleText(limit: ScreenContext.maximumText)
         Self.collect(window, into: &pane, started: Date(), skipLists: true)
         view.pane = pane.text
+        // Outlook names its parts: the clean email (header and body) tells the server which message this is.
+        if let email = readEmail(app: app) { view.pane = email.text(limit: ScreenContext.maximumText) }
         return view
     }
 
@@ -270,11 +272,20 @@ struct ScreenReader: Sendable {
         context.visible = String(readVisible(app: app).prefix(ScreenContext.maximumText))
         // In a mail app the open email is what "this email" means: its list row and reading pane, not the
         // folder tree and the rest of the list around it.
-        if SituationDetector.detect(context) == .email {
+        switch SituationDetector.detect(context) {
+        case .email:
             let mail = readMailView(app: app)
             if mail.pane.count > 200 {
                 context.visible = String((mail.row + "\n" + mail.pane).prefix(ScreenContext.maximumText))
             }
+            if let email = readEmail(app: app) {
+                context.visible = email.text(limit: ScreenContext.maximumText)
+            }
+        case .chat:
+            // The conversation the way the app lists it, newest last: not the sidebar and the rest of the window.
+            if let chat = readChat(app: app) { context.visible = chat.text(limit: ScreenContext.maximumText) }
+        case .other:
+            break
         }
         return context
     }
@@ -460,7 +471,7 @@ struct ScreenReader: Sendable {
         Self.text(field.element, kAXValueAttribute) ?? ""
     }
 
-    private static func frame(of element: AXUIElement) -> CGRect? {
+    static func frame(of element: AXUIElement) -> CGRect? {
         guard let position = value(element, kAXPositionAttribute), let size = value(element, kAXSizeAttribute),
             CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
         else { return nil }
@@ -496,7 +507,7 @@ struct ScreenReader: Sendable {
         return nil
     }
 
-    private static func selection(of element: AXUIElement) -> (text: String, via: String)? {
+    static func selection(of element: AXUIElement) -> (text: String, via: String)? {
         if let text = text(element, kAXSelectedTextAttribute), !text.isEmpty { return (text, "text") }
         if let value = text(element, kAXValueAttribute), let range = selectedRange(element), range.length > 0 {
             let units = Array(value.utf16)
@@ -532,24 +543,138 @@ struct ScreenReader: Sendable {
 
     // MARK: - Accessibility helpers
 
-    private static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var result: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &result)
         return status == .success ? result : nil
     }
 
-    private static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         guard let found = value(element, attribute), CFGetTypeID(found) == AXUIElementGetTypeID() else {
             return nil
         }
         return (found as! AXUIElement)  // swiftlint:disable:this force_cast
     }
 
-    private static func children(of element: AXUIElement) -> [AXUIElement] {
+    static func children(of element: AXUIElement) -> [AXUIElement] {
         value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
     }
 
-    private static func text(_ element: AXUIElement, _ attribute: String) -> String? {
+    static func text(_ element: AXUIElement, _ attribute: String) -> String? {
         value(element, attribute) as? String
+    }
+}
+
+// MARK: - Conversations and emails, read from the app's own structure
+
+extension ScreenReader {
+    /// A copy of the part of the focused window's tree that holds the conversation or the email: lists
+    /// keep their newest rows (a message list) or their first ones (a mail list, a sidebar), and the walk
+    /// stops at a size and a time limit.
+    func snapshot(app: NSRunningApplication?, seconds: Double = 1.5, nodes: Int = 9000) -> AXNode? {
+        guard let app, Self.isAllowed, Self.readable(app) else { return nil }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, Self.answerTimeout)
+        guard let window = Self.element(root, kAXFocusedWindowAttribute) ?? Self.element(root, kAXMainWindowAttribute)
+        else { return nil }
+        var budget = nodes
+        let started = Date()
+        return Self.copy(window, depth: 0, budget: &budget, started: started, seconds: seconds)
+    }
+
+    /// `count` children of `element` (the last ones when `newest`), asked for by range so a list of
+    /// hundreds is not fetched whole.
+    private static func lastChildren(of element: AXUIElement, count: Int, newest: Bool) -> [AXUIElement] {
+        var total: CFIndex = 0
+        guard AXUIElementGetAttributeValueCount(element, kAXChildrenAttribute as CFString, &total) == .success, total > 0
+        else { return [] }
+        let start = newest ? max(0, total - count) : 0
+        var values: CFArray?
+        guard AXUIElementCopyAttributeValues(
+            element, kAXChildrenAttribute as CFString, start, min(count, total - start), &values) == .success
+        else { return [] }
+        return (values as? [AXUIElement]) ?? []
+    }
+
+    private static func copy(_ element: AXUIElement, depth: Int, budget: inout Int, started: Date, seconds: Double) -> AXNode {
+        budget -= 1
+        let role = text(element, kAXRoleAttribute) ?? ""
+        var node = AXNode(
+            role: role, subrole: text(element, kAXSubroleAttribute) ?? "",
+            id: text(element, "AXIdentifier") ?? "", title: text(element, kAXTitleAttribute) ?? "",
+            desc: text(element, kAXDescriptionAttribute) ?? "", value: text(element, kAXValueAttribute) ?? "")
+        // The value of a text area is what is typed in it, which is not part of what is read.
+        if role == "AXTextArea" || role == "AXTextField" { node.value = "" }
+        // Some apps (Outlook's search field) list an element inside itself: the depth is limited.
+        guard depth < 40, budget > 0, Date().timeIntervalSince(started) < seconds, !skippedRoles.contains(role) else { return node }
+        var kids: [AXUIElement]
+        if role == "AXTable" || role == "AXOutline" {
+            kids = lastChildren(of: element, count: 4, newest: false)
+        } else if role == "AXList" {
+            // A message list holds every message of the conversation, and asking for all of them is slow:
+            // only the newest are fetched.
+            kids = lastChildren(of: element, count: 14, newest: node.subrole == "AXContentList")
+        } else {
+            // A group of hundreds of children (Teams' list of messages, oldest first) is read from its end.
+            var total: CFIndex = 0
+            _ = AXUIElementGetAttributeValueCount(element, kAXChildrenAttribute as CFString, &total)
+            kids = total > 60 ? lastChildren(of: element, count: 40, newest: true) : children(of: element)
+        }
+        for kid in kids {
+            guard budget > 0, Date().timeIntervalSince(started) < seconds else { break }
+            node.children.append(copy(kid, depth: depth + 1, budget: &budget, started: started, seconds: seconds))
+        }
+        return node
+    }
+
+    /// The conversation open in a chat app, or `nil` when the app does not show one this way.
+    func readChat(app: NSRunningApplication?) -> ChatView? {
+        guard let tree = snapshot(app: app) else { return nil }
+        return ChatParser.parse(tree, app: app?.localizedName ?? "Chat")
+    }
+
+    /// The email open in the reading pane of Outlook, or `nil`.
+    func readEmail(app: NSRunningApplication?) -> EmailView? {
+        guard let tree = snapshot(app: app, seconds: 1.2, nodes: 6000) else { return nil }
+        return MailParser.parse(tree)
+    }
+
+    /// The message box a reply goes into: the thread's when `thread`, else the conversation's. Slack
+    /// shows it as a text area described "Message to ..." / "Reply to thread ...".
+    func composer(app: NSRunningApplication?, thread: Bool) -> Field? {
+        guard let app, Self.isAllowed, Self.readable(app) else { return nil }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, Self.answerTimeout)
+        guard let window = Self.element(root, kAXFocusedWindowAttribute) ?? Self.element(root, kAXMainWindowAttribute)
+        else { return nil }
+        var found: [(AXUIElement, String)] = []
+        var visited = 0
+        Self.findComposers(window, into: &found, visited: &visited, started: Date())
+        let wanted = found.first { thread ? $0.1.hasPrefix("reply to thread") : !$0.1.hasPrefix("reply to thread") }
+        guard let element = wanted?.0 ?? found.first?.0 else { return nil }
+        let value = (Self.text(element, kAXValueAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return Field(element: element, role: "AXTextArea", value: value, selection: "", frame: Self.frame(of: element))
+    }
+
+    private static func findComposers(
+        _ element: AXUIElement, into found: inout [(AXUIElement, String)], visited: inout Int, started: Date
+    ) {
+        guard visited < 6000, Date().timeIntervalSince(started) < 1.0 else { return }
+        visited += 1
+        let role = text(element, kAXRoleAttribute) ?? ""
+        if skippedRoles.contains(role) { return }
+        if role == "AXTextArea" {
+            let description = (text(element, kAXDescriptionAttribute) ?? "").lowercased()
+            let title = (text(element, kAXTitleAttribute) ?? "").lowercased()
+            if description.hasPrefix("message to") || description.hasPrefix("reply to thread")
+                || description.hasPrefix("message #") || description.hasPrefix("type a message")
+                || title.hasPrefix("type a message")
+            {
+                found.append((element, description))
+            }
+            return
+        }
+        if role == "AXList" || role == "AXOutline" || role == "AXTable" { return }  // messages, not boxes
+        for child in children(of: element) { findComposers(child, into: &found, visited: &visited, started: started) }
     }
 }

@@ -18,10 +18,27 @@ final class MeetingRecorderModel: ObservableObject {
     @Published private(set) var lastTranscript: URL?
     /// The permission the user has to give next, with a button to open its page of System Settings.
     @Published private(set) var needs: MeetingPermission?
+    /// What became of the last recording: the notes being written, then ready (or failed). Shown by the
+    /// recording pill until the user dismisses it.
+    @Published private(set) var notes: Notes?
+
+    /// How far the notes of a recording are.
+    struct Notes: Equatable {
+        enum Stage: Equatable { case starting, writing, ready, failed }
+        var title: String
+        var stage: Stage
+        /// What the server is doing now, or what went wrong.
+        var detail: String
+        var taskID: Int?
+        /// The notes file (and the transcript), when they exist.
+        var files: [URL] = []
+        var todo: [String] = []
+    }
 
     private let recorder: MeetingRecorder
     private let client: ChatClient
     private var observing: Task<Void, Never>?
+    private var following: Task<Void, Never>?
     private var recordingTitle = ""
 
     init(client: ChatClient, recorder: MeetingRecorder? = nil) {
@@ -44,7 +61,10 @@ final class MeetingRecorderModel: ObservableObject {
         }
     }
 
-    deinit { observing?.cancel() }
+    deinit {
+        observing?.cancel()
+        following?.cancel()
+    }
 
     // MARK: - What the bar reads
 
@@ -97,44 +117,129 @@ final class MeetingRecorderModel: ObservableObject {
         message = nil
         needs = nil
         lastTaskStarted = nil
+        notes = nil
+        following?.cancel()
+        FileLog.shared.info("recording: starting (\(recordingTitle))")
         switch await recorder.start(title: recordingTitle) {
         case .started:
+            FileLog.shared.info("recording: started" + (recorder.note.map { "; \($0)" } ?? ""))
             message = recorder.note
             offer = nil
         case let .needs(permission):
             needs = permission
+            FileLog.shared.info("recording: needs \(permission.title)")
             message = "Allow \(permission.title) for Sia \(permission.reason), then press Record again."
             MeetingPermissions.openSettings(permission)
         case let .failed(reason):
+            FileLog.shared.info("recording: could not start: \(reason)")
             message = reason
         }
     }
 
     /// Stops, and starts the notes: the transcript goes to the server as a `meeting` task.
     func stop() async {
-        guard let meeting = await recorder.stop() else { return }
+        let title = recordingTitle
+        notes = Notes(title: title, stage: .starting, detail: "Finishing the transcript\u{2026}")
+        guard let meeting = await recorder.stop() else {
+            notes = nil
+            return
+        }
         lastTranscript = meeting.file
+        FileLog.shared.info(
+            "recording: stopped after \(Int(meeting.duration)) s; transcript \(meeting.transcript.count) chars"
+                + (meeting.file.map { "; saved \($0.lastPathComponent)" } ?? ""))
         if meeting.isEmpty {
             message = "No speech was recognised, so there is nothing to summarise."
+            notes = Notes(
+                title: title, stage: .failed,
+                detail: "No speech was recognised, so there are no notes. Check that Sia may use the microphone and Speech Recognition.")
             return
         }
         await send(meeting)
+    }
+
+    /// For `--demo-pill`: shows the pill as if the notes were in this state.
+    func demo(_ notes: Notes) { self.notes = notes }
+
+    /// Hides the pill after a recording: the notes stay in Tasks and in the Sia folder.
+    func dismissNotes() {
+        following?.cancel()
+        notes = nil
+        message = nil
     }
 
     /// Sends a saved recording to the server again, if starting its task failed the first time.
     func retrySend(_ meeting: RecordedMeeting) async { await send(meeting) }
 
     private func send(_ meeting: RecordedMeeting) async {
+        let transcriptFiles = meeting.file.map { [$0] } ?? []
         do {
-            try await client.startTask(
+            let id = try await client.startTaskReturningID(
                 kind: "meeting", request: MeetingRequest.text(title: meeting.title, transcript: meeting.transcript))
             lastTaskStarted = Date()
-            message = "Writing the notes: see Tasks. The transcript is saved"
-                + (meeting.file.map { " in \($0.lastPathComponent)." } ?? ".")
+            FileLog.shared.info("recording: notes task \(id) started")
+            message = nil
+            notes = Notes(
+                title: meeting.title, stage: .writing, detail: "Writing the notes\u{2026}", taskID: id,
+                files: transcriptFiles)
+            follow(task: id, title: meeting.title, transcript: transcriptFiles)
         } catch {
-            message = "The transcript is saved"
-                + (meeting.file.map { " (\($0.lastPathComponent))" } ?? "")
-                + ", but the notes could not be started: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            FileLog.shared.info("recording: the notes could not be started: \(error)")
+            notes = Notes(
+                title: meeting.title, stage: .failed,
+                detail: "The transcript is saved"
+                    + (meeting.file.map { " (\($0.lastPathComponent))" } ?? "")
+                    + ", but the notes could not be started: "
+                    + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription),
+                files: transcriptFiles)
+        }
+    }
+
+    /// Looks at the notes task every two seconds until it ends, and keeps `notes` up to date.
+    private func follow(task id: Int, title: String, transcript: [URL]) {
+        following?.cancel()
+        following = Task { [weak self] in
+            var misses = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self else { return }
+                guard let info = try? await self.client.task(id) else {
+                    misses += 1
+                    if misses > 30 { return }
+                    continue
+                }
+                misses = 0
+                let files = info.files.map { URL(fileURLWithPath: $0) }
+                let notesFile = files.first { !$0.lastPathComponent.lowercased().contains("transcript") }
+                if info.status == "done" || info.status == "failed" || info.status == "stopped" {
+                    let failed = info.status != "done" && notesFile == nil
+                    self.notes = Notes(
+                        title: title, stage: failed ? .failed : .ready,
+                        detail: failed ? (info.error.isEmpty ? "The notes could not be written." : info.error) : "Notes ready",
+                        taskID: id, files: files.isEmpty ? transcript : files, todo: Self.todo(in: info.summary))
+                    FileLog.shared.info("recording: notes task \(id) \(info.status); \(files.count) files")
+                    return
+                }
+                // The notes file exists while the task still asks about Notion or a mail draft.
+                if notesFile != nil {
+                    self.notes = Notes(
+                        title: title, stage: .ready, detail: "Notes ready \u{2013} Sia has a question in Tasks",
+                        taskID: id, files: files, todo: Self.todo(in: info.summary))
+                } else {
+                    self.notes = Notes(
+                        title: title, stage: .writing, detail: info.step.isEmpty ? "Writing the notes\u{2026}" : info.step,
+                        taskID: id, files: transcript)
+                }
+            }
+        }
+    }
+
+    /// The to-do lines out of a task's summary ("To-do:\n- [ ] ...").
+    static func todo(in summary: String) -> [String] {
+        summary.components(separatedBy: "\n").compactMap { line in
+            let line = line.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("- [ ]") else { return nil }
+            return String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
         }
     }
 

@@ -14,6 +14,8 @@ public struct Suggestion: Equatable, Sendable, Identifiable {
 
     public enum Action: Equatable, Sendable {
         case goToApp, openLink
+        /// Puts its text in the input line for the user to finish, instead of sending it.
+        case prefill
     }
 
     public init(label: String, message: String, writes: Bool = false, action: Action? = nil) {
@@ -80,6 +82,7 @@ public enum Suggestions {
                 offered.append(Suggestion(label: "Translate", message: "Translate this email into \(language)."))
             }
             offered.append(Suggestion(label: "Draft a reply", message: "Write a reply.", writes: true))
+            offered.append(Suggestion(label: "New email", message: "Write a new email to ", action: .prefill))
             return offered
         case .chat:
             return [

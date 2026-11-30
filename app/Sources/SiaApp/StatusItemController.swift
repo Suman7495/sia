@@ -10,6 +10,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let bar: BarController
     private let dashboard: DashboardController
     private let permissionItem = NSMenuItem()
+    private let recordItem = NSMenuItem(title: "Record a meeting", action: #selector(toggleRecording), keyEquivalent: "")
     private let askItem = NSMenuItem(title: "Ask Sia", action: #selector(openBar), keyEquivalent: "")
     private let dashboardItem = NSMenuItem(title: "Open Dashboard\u{2026}", action: #selector(openDashboard), keyEquivalent: "")
 
@@ -28,6 +29,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         dashboardItem.target = self
         menu.addItem(askItem)
         menu.addItem(dashboardItem)
+        recordItem.target = self
+        menu.addItem(recordItem)
         menu.addItem(.separator())
         permissionItem.isEnabled = false
         menu.addItem(permissionItem)
@@ -53,9 +56,26 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        let meeting = bar.meeting
+        if meeting.isRecording {
+            recordItem.title = "Stop recording & summarize (\(meeting.elapsedText))"
+        } else if meeting.isBusy {
+            recordItem.title = "Finishing the recording\u{2026}"
+        } else {
+            recordItem.title = "Record a meeting"
+        }
+        recordItem.isEnabled = !meeting.isBusy
         permissionItem.title = hotkey.isActive
             ? "Hotkey: tap \(WritePreferences().key.title)"
             : "Hotkey off \u{2013} needs Input Monitoring"
+    }
+
+    /// Starts recording whatever call is open (the microphone and the Mac's sound), or stops and summarises.
+    @objc private func toggleRecording() {
+        let meeting = bar.meeting
+        Task {
+            if meeting.isRecording { await meeting.stop() } else { await meeting.start(title: bar.frontMeetingTitle()) }
+        }
     }
 
     @objc private func openBar() { bar.show() }

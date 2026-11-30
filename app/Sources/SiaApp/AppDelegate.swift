@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import SiaCore
 
 @MainActor
@@ -7,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var bar: BarController?
     private var dashboard: DashboardController?
     private var statusItem: StatusItemController?
+    private var recordingPill: RecordingPillController?
     private var autoUpdater: AutoUpdater?
     private let writePreferences = WritePreferences()
 
@@ -17,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.bar = bar
         self.dashboard = dashboard
         statusItem = StatusItemController(hotkey: hotkey, bar: bar, dashboard: dashboard)
+        recordingPill = RecordingPillController(meeting: bar.meeting)
 
         // Tapping or holding the key opens or closes the small bar, beside the pointer.
         hotkey.onWriteKey = { [writePreferences] gesture in
@@ -89,6 +92,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let seconds = flag + 1 < arguments.count ? Double(arguments[flag + 1]) ?? 8 : 8
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
                 print(ScreenReader().report(for: NSWorkspace.shared.frontmostApplication))
+                NSApplication.shared.terminate(nil)
+            }
+        }
+        // `--pill-snapshot FILE [writing|ready|failed]` draws the recording pill in that state into a PNG and quits.
+        if let flag = arguments.firstIndex(of: "--pill-snapshot"), flag + 1 < arguments.count {
+            let file = arguments[flag + 1]
+            let kind = flag + 2 < arguments.count ? arguments[flag + 2] : "ready"
+            let meeting = bar.meeting
+            let notes: MeetingRecorderModel.Notes =
+                switch kind {
+                case "writing": .init(title: "Weekly sync", stage: .writing, detail: "Pulling out decisions and actions\u{2026}")
+                case "failed": .init(title: "Weekly sync", stage: .failed, detail: "The notes could not be started: the server is not running.")
+                default:
+                    .init(
+                        title: "Weekly sync", stage: .ready, detail: "Notes ready",
+                        files: [URL(fileURLWithPath: "/tmp/Meeting - Weekly sync.md")],
+                        todo: ["Send the deck \u{2014} Ana, Fri", "Book the demo room \u{2014} unassigned, no date"])
+                }
+            meeting.demo(notes)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                let view = NSHostingView(rootView: RecordingPillView(meeting: meeting).padding(12))
+                view.frame = NSRect(x: 0, y: 0, width: RecordingPillView.width + 24, height: RecordingPillView.height(for: meeting) + 24)
+                view.layoutSubtreeIfNeeded()
+                if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+                }
+                NSApplication.shared.terminate(nil)
+            }
+        }
+        // `--probe-read NAME` prints what Sia reads from the running app called NAME as a conversation or an
+        // email, the text included (it is your own screen), and quits. For checking the readers.
+        if let flag = arguments.firstIndex(of: "--probe-read"), flag + 1 < arguments.count {
+            let name = arguments[flag + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                let app = NSWorkspace.shared.runningApplications.first { $0.localizedName == name }
+                let reader = ScreenReader()
+                if let chat = reader.readChat(app: app) {
+                    print("CHAT (target \(chat.target.rawValue)):\n" + chat.text())
+                    print("composer found: \(reader.composer(app: app, thread: chat.target == .thread) != nil)")
+                } else if let email = reader.readEmail(app: app) {
+                    print("EMAIL:\n" + email.text(limit: 6000))
+                } else {
+                    print("nothing structured found in \(name)")
+                }
                 NSApplication.shared.terminate(nil)
             }
         }

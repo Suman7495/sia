@@ -163,6 +163,7 @@ class JobServices:
     mailbox: MailboxChecker | None = None
     patterns: PatternBook | None = None
     company: Callable[[], str] | None = None
+    chat_busy: Callable[[], bool] | None = None
 
 
 class JobContext:
@@ -311,6 +312,7 @@ class JobContext:
         """
         self.check()
         settings = self.settings
+        self._let_the_user_go_first()
         failure: Exception | None = None
         for attempt in range(settings.model_tries):
             try:
@@ -329,6 +331,21 @@ class JobContext:
                 if attempt + 1 < settings.model_tries:
                     self.sleep(settings.model_backoff_seconds)
         raise JobFailed(self.prompts.model_failed.format(error=failure)) from failure
+
+    def _let_the_user_go_first(self) -> None:
+        """Wait while the user's own reply is being made: one model serves both.
+
+        A task the user is waiting for (``interactive_kinds``) never waits, and no wait lasts longer
+        than
+        ``chat_first_seconds``.
+        """
+        busy = self.services.chat_busy
+        if busy is None or self.record.kind in self.settings.interactive_kinds:
+            return
+        waited = 0.0
+        while waited < self.settings.chat_first_seconds and busy():
+            self.sleep(0.5)
+            waited += 0.5
 
     def _company(self) -> str:
         """What the user wrote about their company, or empty."""

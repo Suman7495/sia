@@ -56,8 +56,35 @@ final class FieldWriter {
                 }
             }
             let context = reader.inspect(app: app)?.context ?? ScreenContext(app: name)
-            let visible = String(reader.readVisible(app: app).suffix(ScreenContext.maximumText))
-            let mail = SituationDetector.detect(context) == .email ? reader.readMailView(app: app) : ScreenReader.MailView()
+            var visible = String(reader.readVisible(app: app).suffix(ScreenContext.maximumText))
+            let situation = SituationDetector.detect(context)
+            let mail = situation == .email ? reader.readMailView(app: app) : ScreenReader.MailView()
+            if situation == .chat, var chat = reader.readChat(app: app) {
+                // The user has the keyboard in the conversation's own box while a thread is open beside
+                // it: the reply is for the conversation, not the thread.
+                if let field, !chat.thread.isEmpty, let main = reader.composer(app: app, thread: false),
+                    CFEqual(main.element, field.element)
+                {
+                    chat.thread = []
+                    chat.threadName = ""
+                }
+                // The conversation as the app lists it, newest last, and the box a reply goes into: the
+                // thread's when one is open. The user may have the keyboard elsewhere; this is the target.
+                visible = chat.text(limit: ScreenContext.maximumText)
+                if field == nil, let box = reader.composer(app: app, thread: chat.target == .thread) {
+                    field = box
+                    note = (note ?? "") + "; chat box found by its label (\(chat.target.rawValue)): using it"
+                }
+                FileLog.shared.info(
+                    "chat read: \(name); \(chat.messages.count) messages, thread \(chat.thread.count), target \(chat.target.rawValue)")
+            }
+            if situation == .chat, visible.trimmingCharacters(in: .whitespacesAndNewlines).count < 80 {
+                // An app that shows nothing of its messages (Teams): what the user selected or copied is
+                // the message to answer.
+                if !context.selection.isEmpty {
+                    visible = "The message to answer (the user selected or copied it):\n" + context.selection
+                }
+            }
             return (Target(field: field, context: context, visible: visible, mail: mail), note)
         }.value
         if let note = target.1 { FileLog.shared.info("write: no text field recognised in \(name): \(note)") }
@@ -93,13 +120,23 @@ final class FieldWriter {
         // "Draft a reply" in a mail app with no reply window open: the mailbox is asked, not the window.
         // The open email is found in it, answered, and saved as a reply draft (thread and quote intact).
         if field == nil, Self.answersFromMailbox(context) {
-            switch await replyInMailbox(instruction, target: target, status: status) {
+            let compose = MailIntent.isNewEmail(instruction)
+            switch await replyInMailbox(instruction, target: target, status: status, compose: compose) {
             case .done: return .wrote
             case .failed(let message):
                 status(message)
                 return .failed
             case .unavailable: break  // no mailbox connected: write it here, to the clipboard
             }
+        }
+        // A reply to a conversation that cannot be read would be made up: say what to do instead.
+        if SituationDetector.detect(context) == .chat,
+            target.visible.trimmingCharacters(in: .whitespacesAndNewlines).count < 20,
+            Self.asksForReply(instruction)
+        {
+            status("I cannot read \(context.app)'s messages. Select the message (or copy it with \u{2318}C) and ask again.")
+            FileLog.shared.info("write: \(context.app) shows no messages and none was selected or copied; no reply invented")
+            return .failed
         }
         let body = WriteBody(
             app: context.app, bundle: context.bundle, window: context.window, address: context.address,
@@ -181,6 +218,12 @@ final class FieldWriter {
         }
     }
 
+    /// Whether the line asks for an answer to something said ("Write a reply", "say yes", "decline").
+    private static func asksForReply(_ instruction: String) -> Bool {
+        let line = instruction.lowercased()
+        return ["reply", "respond", "answer", "say ", "decline", "accept", "thank"].contains { line.contains($0) }
+    }
+
     /// Mail apps whose open email is answered through the mailbox.
     private static func answersFromMailbox(_ context: ScreenContext) -> Bool {
         if ["com.microsoft.Outlook", "com.apple.mail"].contains(context.bundle) { return true }
@@ -194,11 +237,12 @@ final class FieldWriter {
     /// Starts a `reply` task on the server and follows it: it finds the open email in the mailbox, writes the
     /// answer and saves it as a reply draft. The user may carry on elsewhere meanwhile.
     private func replyInMailbox(
-        _ instruction: String, target: Target, status: (String) -> Void
+        _ instruction: String, target: Target, status: (String) -> Void, compose: Bool = false
     ) async -> MailboxResult {
         struct Request: Encodable {
             let instruction: String, window: String, row: String, pane: String, visible: String
         }
+        let kind = compose ? "compose" : "reply"
         let visible = String(target.visible.prefix(ScreenContext.maximumText))
         FileLog.shared.info(
             "write: mail view: selected row \(target.mail.row.count) chars, reading pane \(target.mail.pane.count) chars")
@@ -208,10 +252,10 @@ final class FieldWriter {
                 pane: String(target.mail.pane.prefix(ScreenContext.maximumText)), visible: visible)),
             let text = String(data: data, encoding: .utf8)
         else { return .unavailable }
-        status("Finding the email in your mailbox\u{2026}")
+        status(compose ? "Writing the email\u{2026}" : "Finding the email in your mailbox\u{2026}")
         do {
-            let id = try await client.startTaskReturningID(kind: "reply", request: text)
-            FileLog.shared.info("write: reply task \(id) started for \(target.context.app)")
+            let id = try await client.startTaskReturningID(kind: kind, request: text)
+            FileLog.shared.info("write: \(kind) task \(id) started for \(target.context.app)")
             let started = Date()
             while Date().timeIntervalSince(started) < 240 {
                 try await Task.sleep(nanoseconds: 1_000_000_000)
@@ -221,7 +265,7 @@ final class FieldWriter {
                     if !task.step.isEmpty { status(task.step) }
                     continue
                 }
-                FileLog.shared.info("write: reply task \(id) \(task.status) in \(Int(Date().timeIntervalSince(started))) s")
+                FileLog.shared.info("write: \(kind) task \(id) \(task.status) in \(Int(Date().timeIntervalSince(started))) s")
                 if task.status == "done" {
                     var parts = task.summary.components(separatedBy: "\n\n")
                     if let last = parts.last, last.hasPrefix("Open: "), parts.count > 1 {
@@ -229,7 +273,7 @@ final class FieldWriter {
                         parts.removeLast()
                     }
                     if parts.count > 1 { Paster.copy(parts.dropFirst().joined(separator: "\n\n")) }
-                    status(parts.first ?? "Done: the reply is saved in Drafts.")
+                    status(parts.first ?? "Done: the draft is saved in Drafts.")
                     return .done
                 }
                 // Not connected to a mailbox: the old way (write it, put it on the clipboard) still helps.

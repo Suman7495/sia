@@ -1015,7 +1015,8 @@ class TestMeeting:
             assert heading in notes
         assert "- Ship on Friday" in notes and "- Who owns support?" in notes
         assert "| Ana | Send deck | Mon | [12:31] |" in notes
-        assert notes.count("Send deck") == 1  # the repeat is merged
+        assert "- [ ] Send deck \u2014 Ana, Mon" in notes and "## To-do" in notes
+        assert notes.count("Send deck") == 2  # the checklist and the table; the repeat is merged
         assert "A good meeting." in notes and "Thanks all." in notes
         assert len(rig.model.asked("This is part of a meeting")) > 1  # read in pieces
         assert notes.count("Ship on Friday") == 1

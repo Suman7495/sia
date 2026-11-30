@@ -384,6 +384,39 @@ Long jobs that save hours (company lists, data rooms, follow-ups, meeting notes,
 - **LinkedIn requests carry no note** unless the request says so (`LinkedInSettings.with_note_pattern`): free accounts have a few notes a month, and most people want the plain request.
 - **Dashboard text boxes had no Cmd+V/C/A/Z**: the app had no Edit menu (a menu-bar app has none); `MainMenu.install` adds one. The bar's own panel handles those keys itself.
 
+## Reading chats and email from the app's own structure (what the logs of the first real tests showed)
+
+- **The window text was the wrong input.** Slack's reply was written from 1,793 characters of sidebar, two message lists and a
+  thread panel; Outlook's translation carried "To:" and the notice about images. Now `AXNode` / `ChatParser` / `MailParser`
+  (SiaCore, tested with fixtures taken from the real trees) read what the app itself labels: **Slack** (`AXContentList` of groups
+  titled "Sender: text", a "Thread with ..." list beside it, the box is a text area "Message to ..." / "Reply to thread ..."),
+  **Teams** (a "Message List" group: heading "first words by Sender", a time group, an application group with a "More message
+  options" button; quotes become `> sender: text`; the sidebar row "Name (You)" gives the user's own name; the box is "Type a message")
+  and **Outlook** (`HeaderMainContainer` with subject, From, time, Recipients ids, and the "Reading Pane" web area: no folder tree, no
+  list, no images notice). `ScreenReader.snapshot` copies the tree with limits (depth 40: Outlook's search field contains itself and
+  a deeper walk crashed with a stack overflow; a list of hundreds is read by range from its **end** because the newest messages are last).
+  `ChatView.text` ends with where the reply goes ("a reply goes to the thread; the newest message there is from X") and marks the
+  user's own messages `[the user]` (Teams: the "(You)" name; a Slack DM: whoever is not the other person).
+- **The reply goes into the box the app describes**, found by its label (`ScreenReader.composer`), not "whatever has the keyboard" (Slack
+  answered `nothing has the keyboard`). With a thread open the thread is the target unless the keyboard is in the conversation's box.
+- **No invented reply.** An app that shows no messages and no selection/copied text (`asksForReply`) answers "I cannot read X's
+  messages. Select the message (or copy it with ⌘C) and ask again" instead of making a reply up.
+- **`Sia --probe-read "App Name"`** prints what the readers find in a running app (text included: it is your own screen). Run it
+  first when a reader seems wrong; `/tmp/axdump`-style dumps of the tree are how the fixtures were made.
+- **A new email** (`jobs/kinds/compose.py`, kind `compose`, `interactive`; `SiaCore/MailIntent`): "write a new email to Anna ..." in a mail
+  app with no compose window saves a draft in the mailbox through the same mailbox as replies. The recipient is an address in the
+  request, or the one person in the recent mail with that name; two Annas = no guess and the summary says "no recipient yet". The bar
+  offers a **New email** pill that fills the input ("Write a new email to ").
+- **Chat before tasks.** One Ollama serves both; a task that asked the model while the user's reply was waiting made a chat answer take
+  56 s. `JobContext.ask` now waits (up to `chat_first_seconds`) while `ChatService._lock` is held, except `interactive_kinds`.
+- **Mass mail is not answered** (`JobSettings.bulk_preview`: unsubscribe, view in browser, "25% off", webinar...) before the model judges.
+- **Recording has its own window** (`RecordingPill.swift`): the bar hid itself on every click elsewhere, so a recording had no visible
+  state and no stop. The pill stays on every desktop while recording ("Recording 12:03", last words, **Stop & summarize**), then
+  "Writing the notes" (it follows the task every 2 s), then "Notes ready" with **Open notes** and the to-do list, until dismissed.
+  The menu-bar menu has "Record a meeting" / "Stop recording & summarize" for any app. Notes have a **To-do** section (checklist of
+  the action items) and the same lines are in the task summary. Everything is logged as `recording: ...` in app.log.
+  `--pill-snapshot FILE [writing|ready|failed]` draws the pill. The recorder itself (audio, speech) is still not verified end to end.
+
 ## Meeting recorder (Mac app)
 
 `MeetingRecorderModel` / `MeetingRecorder` (SiaApp) + `Transcript.swift` (SiaCore, tested): when the app in front is a call (`MeetingApps`: Teams, Zoom, Meet in a browser,

@@ -59,8 +59,11 @@ class Mailbox:
         self._app = ctx.require_app(settings.mail_sent_tool, ctx.prompts.no_mail_app)
         self._drafts = ctx.app_with(settings.mail_draft_tool)
         self._made: set[tuple[str, str]] = set()
+        #: The web address of the draft made last, when the mailbox said (for "Open draft").
+        self.last_link = ""
         self._automated = re.compile(settings.automated_senders, re.IGNORECASE)
         self._automatic_subject = re.compile(settings.automated_subjects, re.IGNORECASE)
+        self._bulk = re.compile(settings.bulk_preview, re.IGNORECASE)
 
     @property
     def can_draft(self) -> bool:
@@ -70,6 +73,10 @@ class Mailbox:
     def automated(self, address: str) -> bool:
         """Whether ``address`` belongs to a machine (no-reply, notifications, bulk mailers)."""
         return bool(self._automated.search(address))
+
+    def bulk(self, message: Message) -> bool:
+        """Whether the start of the message reads like mass mail (a newsletter, an offer)."""
+        return bool(self._bulk.search(message.preview or ""))
 
     def automatic_subject(self, subject: str) -> bool:
         """Whether ``subject`` is an automatic answer (a calendar reply, out of office)."""
@@ -179,8 +186,13 @@ class Mailbox:
             return False
         tool = self._ctx.settings.mail_draft_tool
         schema = self._ctx.schema(self._drafts, tool)
-        self._ctx.call(self._drafts, tool, self._draft_arguments(schema, to, subject, body))
+        made = self._ctx.call(self._drafts, tool, self._draft_arguments(schema, to, subject, body))
         self._made.add(key)
+        try:
+            data = json.loads(made) if made.lstrip().startswith("{") else {}
+            self.last_link = str(data.get("webLink") or "") if isinstance(data, dict) else ""
+        except ValueError:
+            self.last_link = ""
         return True
 
     def _draft_arguments(

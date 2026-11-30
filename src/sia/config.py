@@ -1396,6 +1396,9 @@ class JobSettings:
         action_similarity: How alike two action items of a meeting must be (0 to 1) to count as
             the same one said twice.
         max_parallel_tasks: How many tasks run at once (one model serves them all); more wait.
+        chat_first_seconds: How long a task waits before its next request to the model while the
+            user's own reply (chat or writing) is being made: one Ollama serves both.
+        interactive_kinds: Tasks the user is waiting for (they never wait for the chat).
         model_seconds: How long one request to the model may take before it counts as failed.
         model_tries: How often a failed request to the model is tried.
         model_backoff_seconds: How long to wait between two tries.
@@ -1444,6 +1447,8 @@ class JobSettings:
             "Accepted: ...", out-of-office replies, delivery failures): never replied to.
         automated_senders: Pattern for addresses of machines (no-reply, notifications, bulk
             mailers): never followed up and never replied to.
+        bulk_preview: Pattern for the start of mass mail (unsubscribe links, "view in browser",
+            discount offers, webinars): such a message is never judged or answered.
         max_followups: Most drafts one task makes.
         followup_batch: How many sent messages are judged in one request to the model.
         dataroom_suffixes: File types read for their text when a name does not say what a
@@ -1530,6 +1535,8 @@ class JobSettings:
     )  # fmt: skip
     action_similarity: float = 0.85
     max_parallel_tasks: int = 2
+    chat_first_seconds: int = 180
+    interactive_kinds: tuple[str, ...] = ("reply", "compose")
     model_seconds: int = 240
     model_tries: int = 2
     model_backoff_seconds: float = 1.5
@@ -1597,6 +1604,12 @@ class JobSettings:
         r"newsletter|bounce|alerts?|digest|updates?@|news@|marketing@|billing@|invoices?@|"
         r"@(?:[\w-]+\.)*(?:mailchimp|sendgrid|amazonses|mailgun|sparkpost|hubspotemail|"
         r"mandrillapp|constantcontact|substack|linkedin|facebookmail|calendly|zoom)\.)"
+    )
+    bulk_preview: str = (
+        r"unsubscribe|abmelden|abbestellen|view (?:this )?(?:email )?in (?:your )?browser|"
+        r"im browser (?:anzeigen|ansehen)|manage (?:your )?(?:email )?preferences|"
+        r"\bnewsletter\b|\bwebinar\b|\d{1,2} ?% (?:off|discount|rabatt)|\bpromo(?:tion)? code\b|"
+        r"limited[- ]time offer|black friday|cyber (?:deal|monday)|\bgutschein\b"
     )
     max_followups: int = 25
     followup_batch: int = 15

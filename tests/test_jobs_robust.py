@@ -798,6 +798,7 @@ def test_every_kind_is_registered_and_checked_early():
         "followups",
         "meeting",
         "reply",
+        "compose",
     }
 
 

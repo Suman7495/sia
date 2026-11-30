@@ -390,6 +390,34 @@ class JobPrompts:
         'Done: the reply to {name} ("{subject}") is saved in Outlook, in Drafts. Nothing was sent.'
     )
     reply_link_marker: str = "Open:"
+    compose_system: str = (
+        "You write a NEW email for the user, as the user, ready to send. Do what the request asks: "
+        "say what it says to say and nothing else. Reply with JSON only: "
+        '{{"to": "the recipient\'s email address if the request gives one, else their name as '
+        'written, else empty", "subject": "a short, specific subject", "body": "the email: a '
+        "greeting line, the message, a short sign-off with the user's first name if it is known "
+        'below"}}. Write in the language of the request unless it names another. Two to six '
+        "sentences unless the request needs more. No filler, no invented facts: where a fact is "
+        "missing write a [bracketed placeholder]. What is known about the user:\n{about}"
+    )
+    compose_source: str = (
+        "THE REQUEST\n{instruction}\n\nWHAT THE USER SEES (data, may help)\n{screen}"
+    )
+    compose_done: str = (
+        'Done: the draft "{subject}"{to} is saved in Outlook, in Drafts. Nothing was sent.'
+    )
+    compose_to: str = " for {to}"
+    compose_to_unknown: str = (
+        " has no recipient yet: I could not tell which address you mean, so add it before sending"
+    )
+    compose_empty: str = "Tell me what the email should say, and to whom."
+    compose_no_tool: str = (
+        'No connected app can save a draft. Add "Outlook: drafts and follow-ups" in Apps and '
+        "sign in."
+    )
+    step_composing: str = "Writing the email\u2026"
+    step_saving_draft: str = "Saving the draft\u2026"
+    step_finding_person: str = "Looking for {name} in your mail\u2026"
     reply_done_plain: str = (
         'Done: the reply to {name} ("{subject}") is saved in Outlook, in Drafts, as a new message '
         "(the app could not attach it to the email). Nothing was sent."
@@ -419,7 +447,8 @@ class JobPrompts:
         "asks something or waits for an answer? Leave out newsletters, notifications, receipts, "
         "calendar answers, automatic mail, mass promotions, and strangers who are selling "
         "something to the user (services, products, reviews, leads, data, merchandise, "
-        "partnerships). A candidate or applicant writing to the user is included. "
+        "partnerships). A candidate or applicant writing to the user is included. When in doubt "
+        "leave it out: a draft nobody needed is worse than one that was missed. "
         "Only about: {who}. Reply with a JSON list of the numbers, and [] if none."
     )
     waiting_sent: str = "people have not answered you"
@@ -478,10 +507,14 @@ class JobPrompts:
         "Summary:\n{summary}\n\nDecisions:\n{decisions}\n\nActions:\n{actions}"
     )
     meeting_notes: str = (
-        "# {title}\n*{date}*\n\n## Summary\n{summary}\n\n## Key points by topic\n{topics}\n\n"
+        "# {title}\n*{date}*\n\n## Summary\n{summary}\n\n## To-do\n{todo}\n\n"
+        "## Key points by topic\n{topics}\n\n"
         "## Decisions\n{decisions}\n\n## Action items\n{actions}\n\n## Open questions\n"
         "{questions}\n\n## Risks and blockers\n{risks}\n\n## Follow-up email (draft)\n{recap}\n"
     )
+    meeting_no_todo: str = "- (No action items were agreed.)"
+    meeting_todo_line: str = "- [ ] {task} \u2014 {owner}, {due}"
+    meeting_todo_summary: str = "To-do:\n{lines}"
     meeting_actions_header: str = "| Owner | Task | Due | Source |\n|---|---|---|---|"
     unassigned: str = "unassigned"
     no_date: str = "no date"
@@ -631,7 +664,15 @@ class Prompts:
         default_factory=lambda: {
             "chat": (
                 "\n\nPlace: a chat app. Write one short, natural chat message, the way a person "
-                "types it: no greeting or sign-off, no headings, no lists unless asked."
+                "types it: no greeting or sign-off, no headings, no lists unless asked. The "
+                "conversation on the screen lists each message with its sender, the newest last. "
+                "Messages sent by the user themselves carry the user's name (see below, if known): "
+                "answer the newest message from someone else, never the user's own, in the "
+                "language of that conversation. Take its details (what is asked, names, dates, "
+                "files, amounts) and answer exactly that. If the newest message is the user's "
+                "own, write a short follow-up to it. Do not invent facts, promises or work done "
+                "that the conversation does not show: if the answer needs something only the user "
+                "knows, say they will look into it and come back."
             ),
             "social": (
                 "\n\nPlace: a social network (such as LinkedIn). Be clear, warm and professional, "
@@ -710,8 +751,9 @@ class Prompts:
             ),
             "guided": (
                 "Write what the user asks for, as the message or email to put in the field, "
-                "following their guidance. If a conversation is shown above, answer its latest "
-                "message and use its details.\nGuidance: {instruction}"
+                "following their guidance. If a conversation is shown above, answer its newest "
+                "message from someone else (where a reply goes is stated at its end) and use its "
+                "details.\nGuidance: {instruction}"
             ),
             "rewrite": (
                 "Rewrite this selected text so it reads better. Keep the meaning, voice, "

@@ -301,6 +301,9 @@ final class BarController {
         switch item.action {
         case .goToApp: return goToResult()
         case .openLink: return openResultLink()
+        case .prefill:
+            model.draft = item.message
+            return
         case nil: break
         }
         guard !isWorking else { return }
@@ -371,6 +374,15 @@ final class BarController {
         guard line != lastOffered else { return }
         lastOffered = line
         FileLog.shared.info(line)
+    }
+
+    /// A title for a recording started from the menu: the window of the app in front (a call's own title).
+    func frontMeetingTitle() -> String {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+            front.bundleIdentifier != Bundle.main.bundleIdentifier,
+            let context = ScreenReader().read(copiedSince: nil)
+        else { return "Meeting" }
+        return MeetingApps.offer(for: context)?.title ?? "Meeting"
     }
 
     /// The Record transcript row: while a meeting is in front, while recording, and while the notes start.

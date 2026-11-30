@@ -35,13 +35,14 @@ import Testing
 
     @Test func anOpenEmailOffersSummaryTranslationAndAReply() {
         let offered = Suggestions.forSituation(.email, readsEmail: true, language: "German")
-        #expect(offered.map(\.label) == ["Summarize", "Translate", "Draft a reply"])
-        #expect(offered.last?.writes == true)
+        #expect(offered.map(\.label) == ["Summarize", "Translate", "Draft a reply", "New email"])
+        #expect(offered[2].writes == true)
+        #expect(offered.last?.action == .prefill)
         #expect(offered[1].message == "Translate this email into German.")
     }
 
-    @Test func aMailboxListOffersOnlyTheReply() {
-        #expect(Suggestions.forSituation(.email, readsEmail: false).map(\.label) == ["Draft a reply"])
+    @Test func aMailboxListOffersTheReplyAndANewEmail() {
+        #expect(Suggestions.forSituation(.email, readsEmail: false).map(\.label) == ["Draft a reply", "New email"])
     }
 
     @Test func aChatOffersAReplyThatIsWritten() {

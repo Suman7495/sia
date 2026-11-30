@@ -102,6 +102,9 @@ class MeetingJob(Job):
         file = ctx.outputs.text(prompts.meeting_file.format(title=title), notes)
         ctx.partial(file)
         done = [prompts.meeting_notes_saved.format(file=file.name)]
+        todo = self.todo_lines(ctx, actions)
+        if todo:
+            done.append("\n\n" + prompts.meeting_todo_summary.format(lines=todo) + "\n\n")
 
         notes_app = ctx.app_with(settings.notes_page_tool)
         if notes_app and ctx.approve(
@@ -282,7 +285,16 @@ class MeetingJob(Job):
         return topics
 
     @staticmethod
+    def todo_lines(ctx: JobContext, actions: list[tuple[str, str, str, str]]) -> str:
+        """The action items as a checklist: task, owner, due date."""
+        p = ctx.prompts
+        return "\n".join(
+            p.meeting_todo_line.format(task=t, owner=o, due=d).replace("\n", " ")
+            for o, t, d, _ in actions
+        )
+
     def _notes(
+        self,
         ctx: JobContext,
         title: str,
         summary: str,
@@ -308,6 +320,7 @@ class MeetingJob(Job):
             title=title,
             date=date.today().isoformat(),
             summary=summary,
+            todo=self.todo_lines(ctx, actions) or p.meeting_no_todo,
             topics=by_topic,
             decisions=bullets(decisions),
             actions=action_text,

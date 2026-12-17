@@ -1,4 +1,4 @@
-.PHONY: verify features install dev-install install-latest lock upgrade format lint typecheck test check app app-test app-release dev
+.PHONY: verify features status bench install dev-install install-latest lock upgrade format lint typecheck test check app app-test app-release dev
 
 # Install the exact versions in requirements.lock (what CI and the tests use).
 install:
@@ -44,6 +44,14 @@ features:
 
 # Everything that proves the features work before a release: the live tier (the real local model
 # and web: needs Ollama, a few minutes) and the Mac app's own tests. Never part of CI.
+# Where Sia stands: the newest saved bench runs (python -m bench --repeat 5 makes them).
+status:
+	python -m bench.status
+
+# Five repeated runs of SiaBench on the default model (slow: minutes per run).
+bench:
+	python -m bench --repeat 5
+
 verify:
 	pytest tests/features -q -m live -o addopts="-ra --strict-markers --strict-config" \
 		-o faulthandler_timeout=1500

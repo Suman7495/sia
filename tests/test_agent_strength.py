@@ -14,7 +14,10 @@ from sia.agent.commands import MemoryCommands
 from sia.agent.routing import QuestionRules
 from sia.agent.textedit import TextEdit
 from sia.agent.writer import InlineWriter, WriteRequest
-from sia.config import MemorySettings, SiaConfig, WebSettings
+from sia.config import ExecutionSettings, MemorySettings, SiaConfig, WebSettings
+from sia.execution.executor import Executor
+from sia.execution.types import ActionRequest, ActionResult, Kind, Origin, Status
+from sia.prompts import Prompts
 from sia.tools.weather import WeatherReport
 
 LETTER = (
@@ -261,6 +264,7 @@ class TestKnowingWhereTheUserIs:
         from sia.agent.agent import Sia
 
         agent = Sia.__new__(Sia)
+        agent._executor = Executor.standalone(None, ExecutionSettings(), Prompts())
         agent._turn_place = "Darmstadt, Germany"
         agent._near_me = re.compile(SiaConfig().write.near_me, re.IGNORECASE)
         assert agent._localised("best pizza near me") == "best pizza in Darmstadt, Germany"
@@ -398,7 +402,7 @@ class TestTheModelCanReadTheScreenItself:
         memory.tasks.remember(
             Task("write", "email Anna about lunch", "Outlook", "guided", "Dear Anna, lunch?")
         )
-        tool = Memory(memory, Prompts(), lambda: False, lambda: None)
+        tool = Memory(memory, Prompts(), lambda: None)
         assert "email Anna about lunch" in tool.recall("everything")
         assert "Dear Anna, lunch?" in tool.recall("last time")
 
@@ -408,6 +412,7 @@ class TestAClaimWithNoToolIsNotLetStand:
         from sia.agent.agent import Sia
 
         agent = Sia.__new__(Sia)
+        agent._executor = Executor.standalone(None, ExecutionSettings(), Prompts())
         agent._config = SiaConfig()
         agent._activity = SimpleNamespace(tools_run=set(), actions=[])  # type: ignore[assignment]
         for reply in [
@@ -416,8 +421,32 @@ class TestAClaimWithNoToolIsNotLetStand:
         ]:
             assert agent._unconfirmed_change(reply) == agent._config.prompts.unconfirmed_change
         assert agent._unconfirmed_change("The invoice is 4,200 EUR, due Friday.") == ""
+        # An unrelated tool that worked (a search) does not make "I've booked it" true.
+        agent._activity.tools_run = {"research"}
+        assert (
+            agent._unconfirmed_change("I have booked it.")
+            == agent._config.prompts.unconfirmed_change
+        )
+        # A change that really succeeded does.
         agent._activity.tools_run = {"remember"}
+        saved = ActionRequest(Origin.CHAT, Kind.MEMORY, "remember")
+        agent._executor._note(ActionResult(saved, Status.SUCCEEDED, "Remembered."))
         assert agent._unconfirmed_change("I've saved that.") == ""
+
+    def test_a_change_that_did_not_happen_is_stated_from_its_result_whatever_the_reply_says(self):
+        from sia.agent.agent import Sia
+
+        agent = Sia.__new__(Sia)
+        agent._executor = Executor.standalone(None, ExecutionSettings(), Prompts())
+        agent._config = SiaConfig()
+        agent._activity = SimpleNamespace(tools_run={"notion__x"}, actions=[])  # type: ignore[assignment]
+        for status in (Status.BLOCKED, Status.FAILED, Status.UNKNOWN, Status.PARTIAL):
+            request = ActionRequest(Origin.CHAT, Kind.CHANGE, "notion/update-page")
+            agent._executor._note(ActionResult(request, status, detail="why"))
+            note = agent._unconfirmed_change(
+                "Sure, it is in your workspace now."
+            )  # no "claim" words
+            assert "Not done" in note and f"notion/update-page: {status.value}" in note
 
 
 class TestTheUsersOwnContentIsSearchedInTheirApps:
@@ -458,6 +487,7 @@ class TestVerifyAndRetrieve:
         from sia.agent.agent import Sia
 
         agent = Sia.__new__(Sia)
+        agent._executor = Executor.standalone(None, ExecutionSettings(), Prompts())
         agent._config = SiaConfig()
         agent._activity = SimpleNamespace(tools_run=set(tools_run), actions=actions)  # type: ignore[assignment]
         return agent

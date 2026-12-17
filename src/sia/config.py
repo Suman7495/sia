@@ -984,6 +984,27 @@ class ScreenSettings:
 
 
 @dataclass(frozen=True)
+class ExecutionSettings:
+    """How long an approval lasts and how far it reaches (what the user said yes to).
+
+    Attributes:
+        once_seconds: How long an approval of one exact action may wait to be used.
+        scoped_seconds: How long "any such action" lasts once the user chose it.
+        scoped_uses: Most times it may be used in that time.
+        describe_chars: Most characters of an action's description shown in the question.
+        task_seconds: How long what the user approved for a task (its drafts, its page) lasts.
+        task_uses: Most changes one approval of a task allows (a batch of drafts).
+    """
+
+    once_seconds: float = 600.0
+    scoped_seconds: float = 600.0
+    scoped_uses: int = 20
+    describe_chars: int = 400
+    task_seconds: float = 7200.0
+    task_uses: int = 200
+
+
+@dataclass(frozen=True)
 class McpSettings:
     """Settings for connecting to apps through the Model Context Protocol (MCP).
 
@@ -1728,6 +1749,7 @@ class SiaConfig:
     memory: MemorySettings = field(default_factory=MemorySettings)
     screen: ScreenSettings = field(default_factory=ScreenSettings)
     mcp: McpSettings = field(default_factory=McpSettings)
+    execution: ExecutionSettings = field(default_factory=ExecutionSettings)
     write: WriteSettings = field(default_factory=WriteSettings)
     jobs: JobSettings = field(default_factory=JobSettings)
     waiting_seconds: tuple[float, ...] = (2.0, 10.0, 30.0)

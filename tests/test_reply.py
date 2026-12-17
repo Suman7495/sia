@@ -6,6 +6,7 @@ from typing import Any, ClassVar
 from jobs_helpers import FakeHub, Rig, ScriptedModel
 from sia.jobs.kinds.reply import HtmlText, MailLocator, OpenMail
 from sia.jobs.mail import Message
+from sia.mcp.hub import McpOutcomeUnknown
 
 
 def message(subject: str, name: str, address: str, preview: str = "", ident: str = "") -> Message:
@@ -251,13 +252,36 @@ class TestTheReplyTask:
         (update,) = hub.made("update-mail-message")
         assert update["body"]["body"]["content"].endswith("Quoted.")
 
-    def test_if_the_mailbox_will_not_attach_it_it_is_saved_as_a_new_message(self, tmp_path):
-        rig, hub = self.rig(tmp_path, draft={"ok": True})  # no id came back
+    def test_a_reply_draft_known_not_to_exist_is_saved_as_a_new_message(self, tmp_path):
+        rig, hub = self.rig(tmp_path)
+        hub.failures["create-reply-draft"] = "The message cannot be replied to."  # an error result
         record = rig.run("reply", self.REQUEST)
         assert record.status == "done", record.error
         (fallback,) = hub.made("create-draft-email")
         assert fallback["body"]["toRecipients"][0]["emailAddress"]["address"] == "anna@acme.com"
         assert "as a new message" in record.summary
+
+    def test_no_second_draft_is_made_when_the_first_may_exist(self, tmp_path):
+        """The answer was lost after the request went out, or came back without an id."""
+        for how in ("lost", "no id"):
+            rig, hub = self.rig(tmp_path / how, draft={"ok": True} if how == "no id" else None)
+            if how == "lost":
+                hub.failures["create-reply-draft"] = McpOutcomeUnknown("cut off")
+            record = rig.run("reply", self.REQUEST)
+            assert record.status == "done", record.error
+            assert hub.made("create-draft-email") == [], how
+            assert len(hub.made("create-reply-draft")) == 1, how
+            assert "not known whether a draft was made" in record.summary, how
+            assert "Tuesday works." in record.summary, how  # the text is not lost
+
+    def test_no_second_draft_is_made_when_only_the_text_could_not_be_put_in(self, tmp_path):
+        rig, hub = self.rig(tmp_path)
+        hub.failures["update-mail-message"] = McpOutcomeUnknown("cut off")
+        record = rig.run("reply", self.REQUEST)
+        assert record.status == "done", record.error
+        assert hub.made("create-draft-email") == [] and len(hub.made("create-reply-draft")) == 1
+        assert "text could not be put into it" in record.summary
+        assert "Tuesday works." in record.summary
 
     def test_an_email_that_is_not_on_the_screen_fails_with_what_to_do(self, tmp_path):
         rig, hub = self.rig(tmp_path)

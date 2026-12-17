@@ -8,6 +8,7 @@ import re
 from collections import Counter
 from typing import ClassVar
 
+from sia.config import JobSettings
 from sia.jobs.core import Job, JobBlocked, JobContext, JobFailed, JobResult
 from sia.jobs.mail import Mailbox, Message
 
@@ -64,6 +65,10 @@ class ComposeJob(Job):
     kind = "compose"
     title = "Write a new email"
     interactive = True
+
+    def user_writes(self, settings: JobSettings) -> tuple[str, ...]:
+        """The user asked for this email, so saving it as a draft is theirs to have."""
+        return (settings.mail_draft_tool,)
 
     def preflight(self, ctx: JobContext, request: str) -> None:
         """A mailbox that can save drafts must be connected and signed in."""

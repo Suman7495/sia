@@ -40,6 +40,13 @@ class McpAuthExpired(RuntimeError):
     """
 
 
+class McpOutcomeUnknown(RuntimeError):
+    """A change was sent and the answer was lost: it may or may not have been done.
+
+    It must not be tried again, and nothing may be reported as done or made up to replace it.
+    """
+
+
 class AuthReplies:
     """Recognises an app saying that its sign-in has run out, whatever way it says it.
 
@@ -291,7 +298,8 @@ class McpHub:
         first; once it has been sent, a failure is reported as "may or may not have been done".
 
         Raises:
-            RuntimeError: If the app is not connected, or a change was cut off part-way.
+            RuntimeError: If the app is not connected.
+            McpOutcomeUnknown: If a change was cut off after it was sent.
             McpAuthExpired: If the app wants the user to sign in again.
             TimeoutError: If it does not answer in time.
         """
@@ -488,7 +496,7 @@ class McpHub:
                     raise
                 if reads:
                     raise self._failure(server, kind, error) from error
-                raise RuntimeError(
+                raise McpOutcomeUnknown(
                     f"{server} was cut off during {tool}: it may or may not have been done. "
                     "Check before trying again."
                 ) from error

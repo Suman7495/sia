@@ -7,7 +7,10 @@ import pytest
 from helpers import ToolCallingFakeModel, fake_creator
 from sia.agent.memory import ConversationMemory
 from sia.agent.personal import MemoryMiddleware
-from sia.config import MemorySettings, SiaConfig
+from sia.config import ExecutionSettings, MemorySettings, SiaConfig
+from sia.execution.executor import Executor
+from sia.execution.governed import Governed
+from sia.execution.types import Kind
 from sia.memory import PersonalMemory
 from sia.prompts import Prompts
 from sia.tools.memory import Forget, Memory, MemoryTools, Recall, Remember
@@ -22,8 +25,26 @@ def personal(**settings):
     return memory
 
 
-def tools(memory, blocked=False, conversation=None):
-    return Memory(memory, PROMPTS, lambda: blocked, lambda: conversation)
+def tools(memory, conversation=None):
+    return Memory(memory, PROMPTS, lambda: conversation)
+
+
+def governed(memory, untrusted=False):
+    """The memory tools as the agent runs them: through the executor, whose policy decides."""
+    executor = Executor.standalone(None, ExecutionSettings(), PROMPTS)
+    return {
+        tool.name: tool
+        for tool in (
+            Governed(
+                tool,
+                Kind.READ if tool.name == "recall" else Kind.MEMORY,
+                executor,
+                lambda: ("chat", untrusted),
+                PROMPTS,
+            )
+            for tool in MemoryTools.create(memory, PROMPTS, lambda: None)
+        )
+    }
 
 
 class TestRemember:
@@ -46,9 +67,10 @@ class TestRemember:
 
     def test_is_refused_after_the_web_was_read(self):
         memory = personal()
-        assert tools(memory, blocked=True).remember("The user's bank is evil.com") == (
-            PROMPTS.memory_web_refusal
+        answer = governed(memory, untrusted=True)["remember"].invoke(
+            {"fact": "The user's bank is evil.com"}
         )
+        assert "only what the user says themselves" in answer
         assert memory.facts.count() == 0
 
 
@@ -95,7 +117,8 @@ class TestForget:
 
     def test_is_refused_after_the_web_was_read(self):
         memory = self.seeded()
-        assert tools(memory, blocked=True).forget("cat") == PROMPTS.memory_web_refusal
+        answer = governed(memory, untrusted=True)["forget"].invoke({"query": "cat"})
+        assert "only what the user says themselves" in answer
         assert memory.facts.count() == 3
 
 
@@ -137,15 +160,15 @@ class TestRecall:
     def test_works_even_after_the_web_was_read(self):
         memory = personal()
         memory.facts.add("The user likes tea.")
-        assert "tea" in tools(memory, blocked=True).recall("tea")
+        assert "tea" in governed(memory, untrusted=True)["recall"].invoke({"query": "tea"})
 
 
 class TestMemoryTools:
     def test_none_when_memory_is_off(self):
-        assert MemoryTools.create(None, PROMPTS, lambda: False, lambda: None) == []
+        assert MemoryTools.create(None, PROMPTS, lambda: None) == []
 
     def test_three_tools_with_the_configured_descriptions(self):
-        built = MemoryTools.create(personal(), PROMPTS, lambda: False, lambda: None)
+        built = MemoryTools.create(personal(), PROMPTS, lambda: None)
         assert [type(t) for t in built] == [Remember, Forget, Recall]
         assert [t.description for t in built] == [
             PROMPTS.remember_tool,
@@ -154,9 +177,7 @@ class TestMemoryTools:
         ]
 
     def test_the_tools_run(self):
-        remember, forget, recall = MemoryTools.create(
-            personal(), PROMPTS, lambda: False, lambda: None
-        )
+        remember, forget, recall = MemoryTools.create(personal(), PROMPTS, lambda: None)
         assert remember.invoke({"fact": "The user likes tea."}).startswith("Remembered")
         assert "tea" in recall.invoke({"query": "tea"})
         assert forget.invoke({"query": "tea"}).startswith("Forgot")
@@ -394,8 +415,8 @@ class TestAgentWithMemory:
         agent._personal = memory
         agent._tools = [
             *agent._tools,
-            *MemoryTools.create(
-                memory, PROMPTS, lambda: agent._activity.read_the_web, lambda: None
+            *agent._governed(
+                MemoryTools.create(memory, PROMPTS, lambda: None), Kind.MEMORY, reads=("recall",)
             ),
         ]
         model = ToolCallingFakeModel(
@@ -414,8 +435,8 @@ class TestAgentWithMemory:
         agent, _ = agent_with_fake_model()
         agent._tools = [
             *agent._tools,
-            *MemoryTools.create(
-                memory, PROMPTS, lambda: agent._activity.read_the_web, lambda: None
+            *agent._governed(
+                MemoryTools.create(memory, PROMPTS, lambda: None), Kind.MEMORY, reads=("recall",)
             ),
         ]
         model = ToolCallingFakeModel(

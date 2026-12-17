@@ -181,6 +181,7 @@ class DataRoomJob(Job):
                 note + prompts.dataroom_where_detail.format(preview=preview[:1500]),
                 [prompts.dataroom_where_top, *(page.title for page in pages)],
                 allow_text=True,
+                allows=(ctx.settings.notes_page_tool,),
             )
             if answer is None:
                 return False, None

@@ -10,10 +10,38 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any, ClassVar
 
-from sia.jobs.core import Job, JobBlocked, JobContext, JobFailed, JobResult
+from sia.config import JobSettings
+from sia.jobs.core import (
+    Job,
+    JobBlocked,
+    JobContext,
+    JobFailed,
+    JobOutcomeUnknown,
+    JobResult,
+)
 from sia.jobs.mail import Mailbox, Message
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Saved:
+    """How the reply was left in the mailbox.
+
+    Attributes:
+        how: ``attached`` (a reply draft with the text above the quote), ``plain`` (a new
+            message), ``text_missing`` (the reply draft exists but the text is not in it) or
+            ``unknown`` (it is not known whether any draft exists).
+        link: The draft's web address, if the mailbox said.
+    """
+
+    ATTACHED = "attached"
+    PLAIN = "plain"
+    TEXT_MISSING = "text_missing"
+    UNKNOWN = "unknown"
+
+    how: str
+    link: str = ""
 
 
 class HtmlText(HTMLParser):
@@ -141,6 +169,15 @@ class ReplyJob(Job):
     title = "Reply to the open email"
     interactive = True
 
+    def user_writes(self, settings: JobSettings) -> tuple[str, ...]:
+        """The user asked for this reply, so saving it (and a new message) as a draft is theirs."""
+        return (
+            settings.mail_reply_tool,
+            settings.mail_reply_all_tool,
+            settings.mail_update_tool,
+            settings.mail_draft_tool,
+        )
+
     def preflight(self, ctx: JobContext, request: str) -> None:
         """A mailbox that can list messages and answer one must be connected and signed in."""
         Mailbox(ctx)
@@ -189,12 +226,17 @@ class ReplyJob(Job):
             re.search(settings.mail_reply_all_pattern, shown.instruction, re.IGNORECASE)
         ) and (ctx.app_with(settings.mail_reply_all_tool) is not None)
         tool = settings.mail_reply_all_tool if everyone else settings.mail_reply_tool
-        attached, link = self._save(ctx, app, message, reply, tool)
-        done = prompts.reply_done if attached else prompts.reply_done_plain
+        saved = self._save(ctx, app, message, reply, tool)
+        done = {
+            Saved.ATTACHED: prompts.reply_done,
+            Saved.PLAIN: prompts.reply_done_plain,
+            Saved.TEXT_MISSING: prompts.reply_text_missing,
+            Saved.UNKNOWN: prompts.reply_draft_unknown,
+        }[saved.how]
         summary = done.format(name=message.name or message.address, subject=message.subject)
         summary += f"\n\n{reply}"
-        if link:
-            summary += f"\n\n{prompts.reply_link_marker} {link}"
+        if saved.link:
+            summary += f"\n\n{prompts.reply_link_marker} {saved.link}"
         return JobResult(summary)
 
     # -- reading the request ------------------------------------------------------------------
@@ -282,24 +324,35 @@ class ReplyJob(Job):
         lines = "\n".join(f"- {' '.join(example.split())[:400]}" for example in examples)
         return ctx.prompts.reply_style.format(lines=lines)
 
-    def _save(
-        self, ctx: JobContext, app: str, message: Message, reply: str, tool: str
-    ) -> tuple[bool, str]:
+    def _save(self, ctx: JobContext, app: str, message: Message, reply: str, tool: str) -> Saved:
         """Save ``reply`` as a reply draft of ``message``, made with ``tool`` (reply or reply all).
 
-        Returns:
-            Whether it is attached to the email, and the draft's web address (empty if unknown).
-
         The mailbox makes the draft (thread, recipient and quoted email in place), then the reply
-        is put above the quote. If that cannot be done the reply is saved as a new message.
+        is put above the quote. If the draft is known not to have been made, the reply is saved as
+        a new message instead. **A second draft is never made when the first may exist**: once the
+        mailbox has taken the request, a lost answer, an answer without an id or a failed edit
+        leaves the draft in doubt, and the result says so instead of making another.
         """
         settings = ctx.settings
         try:
             made = ctx.call(app, tool, {"messageId": message.id, "body": {"Comment": ""}})
+        except JobOutcomeUnknown as error:
+            logger.warning("reply task: the reply draft may or may not exist: %s", error)
+            return Saved(Saved.UNKNOWN)
+        except JobFailed as error:  # known not made
+            logger.warning("reply task: could not make the reply draft: %s", error)
+            return self._plain(ctx, message, reply)
+        try:
             draft = json.loads(made) if made.lstrip().startswith("{") else {}
             draft_id = str(draft.get("id") or "")
-            if not draft_id:
-                raise ValueError("the mailbox did not say which draft it made")
+        except (ValueError, AttributeError):
+            draft = {}
+            draft_id = ""
+        if not draft_id:
+            logger.warning("reply task: the mailbox did not say which draft it made")
+            return Saved(Saved.UNKNOWN)
+        link = str(draft.get("webLink") or "")
+        try:
             existing = draft.get("body") or {}
             if not existing.get("content"):
                 existing = self._draft_body(ctx, app, draft_id)
@@ -314,11 +367,21 @@ class ReplyJob(Job):
                 settings.mail_update_tool,
                 {"messageId": draft_id, "body": {"body": changed}},
             )
-            return True, str(draft.get("webLink") or "")
         except (JobFailed, ValueError, AttributeError) as error:
-            logger.warning("reply task: could not attach the draft to the email: %s", error)
-            Mailbox(ctx).draft(message.address, f"{ctx.prompts.re_prefix} {message.subject}", reply)
-            return False, ""
+            logger.warning("reply task: the draft exists but the text is not in it: %s", error)
+            return Saved(Saved.TEXT_MISSING, link)
+        return Saved(Saved.ATTACHED, link)
+
+    @staticmethod
+    def _plain(ctx: JobContext, message: Message, reply: str) -> Saved:
+        """The reply as a new message (the reply draft was known not to exist)."""
+        subject = f"{ctx.prompts.re_prefix} {message.subject}"
+        try:
+            Mailbox(ctx).draft(message.address, subject, reply)
+        except JobOutcomeUnknown as error:
+            logger.warning("reply task: the new draft may or may not exist: %s", error)
+            return Saved(Saved.UNKNOWN)
+        return Saved(Saved.PLAIN)
 
     @staticmethod
     def _draft_body(ctx: JobContext, app: str, draft_id: str) -> dict[str, Any]:

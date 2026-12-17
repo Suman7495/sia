@@ -13,6 +13,7 @@ import pytest
 
 from features.rig import Mailbox
 from jobs_helpers import ScriptedModel
+from sia.mcp.presets import McpPresets
 from sia.prompts import JobPrompts
 
 pytestmark = pytest.mark.feature("Email drafting")
@@ -123,6 +124,7 @@ def test_a_mailbox_added_in_the_apps_page_after_start_is_seen_by_tasks(product, 
             "args": [str(Mailbox.SERVER)],
             "env": {"MAIL_STORE": str(mailbox.store)},
             "allow_actions": True,
+            "reads": list(McpPresets.MAIL_READS),
         },
         headers=sia.auth,
     )

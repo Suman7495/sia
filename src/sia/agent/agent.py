@@ -45,6 +45,9 @@ from sia.agent.routing import (
 from sia.agent.screen import Route, ScreenBlock, ScreenContext, ScreenPage
 from sia.agent.writer import InlineWriter, WriteRequest, WriteResult
 from sia.config import SiaConfig
+from sia.execution.executor import Executor
+from sia.execution.governed import Governed
+from sia.execution.types import Kind
 from sia.jobs import JobRunner
 from sia.mcp import McpHub, McpTool, McpTools
 from sia.memory import PersonalMemory, Task
@@ -139,6 +142,7 @@ class Sia:
         personal: PersonalMemory | None = None,
         mcp: McpHub | None = None,
         jobs: JobRunner | None = None,
+        executor: Executor | None = None,
     ) -> None:
         """Create the agent.
 
@@ -153,6 +157,8 @@ class Sia:
             mcp: The connected apps, whose tools it is given beside its own. ``None`` means none.
             jobs: Runs long tasks in the background; gives the model the ``start_task`` tool.
                 ``None`` means there are none.
+            executor: Runs every action the model starts, under the policy. The server shares
+                one with the tasks; without one the agent makes its own (nothing can ask the user).
         """
         self._config = config or SiaConfig()
         write = self._config.write
@@ -164,6 +170,9 @@ class Sia:
         self._memory = memory or ConversationMemory()
         self._factory = ModelFactory(self._config.ollama)
         self._activity = Activity(self._config.prompts)
+        self._executor = executor or Executor.standalone(
+            mcp, self._config.execution, self._config.prompts, self._config.mcp.max_result_chars
+        )
         system_tools = SystemTools.create(self._config)
         self._system_rules = bool(system_tools)
         self._personal = personal
@@ -184,11 +193,19 @@ class Sia:
         memory_tools = MemoryTools.create(
             personal,
             self._config.prompts,
-            blocked=lambda: self._activity.read_the_web,
             conversation_id=lambda: self._memory.conversation_id,
         )
         app_tools = (
-            McpTools.create(mcp, mcp.servers, self._config.mcp, self._config.prompts) if mcp else []
+            McpTools.create(
+                mcp,
+                mcp.servers,
+                self._config.mcp,
+                self._config.prompts,
+                self._executor,
+                self._turn_state,
+            )
+            if mcp
+            else []
         )
         self._app_rules = bool(app_tools)
         screen_tools: list[BaseTool] = (
@@ -210,8 +227,13 @@ class Sia:
             else []
         )
         self._tools = [
-            *web_tools, *system_tools, *memory_tools, *screen_tools, *task_tools, *app_tools
-        ]  # fmt: skip
+            *web_tools,
+            *self._governed(system_tools, Kind.SYSTEM),
+            *self._governed(memory_tools, Kind.MEMORY, reads=("recall",)),
+            *screen_tools,
+            *self._governed(task_tools, Kind.TASK),
+            *app_tools,
+        ]
         self._app_names = sorted({tool.server for tool in app_tools if isinstance(tool, McpTool)})
         self._stream: GraphRunStream | None = None
         self._cancel_requested = False
@@ -308,6 +330,7 @@ class Sia:
 
         inbox: queue.Queue[AgentEvent | _Failure | None] = queue.Queue()
         self._activity.begin_turn()
+        self._executor.begin_turn()
         shown_to_model = text
         if context is not None and not context.empty and self._config.screen.enabled:
             page, page_note = "", ""
@@ -484,12 +507,20 @@ class Sia:
         return note
 
     def _unconfirmed_change(self, reply: str) -> str:
-        """A note for a reply that says something was done when no tool ran at all.
+        """A note for a reply that says something was done when the results say it was not.
 
-        A small model reports success it never had ("I've taken care of the invoice"). Decided
-        here, in code, from the words of the reply and the tools that ran: no model request. Left
-        alone if any tool ran (such as ``remember``), since "I've added that" may then be true.
+        A small model reports success it never had ("I've taken care of the invoice"). What is
+        compared is the reply's claim with the typed results of the turn's actions
+        (:attr:`Executor.receipts`): a claim needs a change that really succeeded, so an unrelated
+        tool that worked (a search, a read) does not make it true. And whatever the reply says,
+        a change that did not happen, or is not known to have happened, is stated from its result.
         """
+        changes = [receipt for receipt in self._executor.receipts if receipt.changes]
+        not_done = [receipt for receipt in changes if not receipt.done]
+        if not_done:
+            return self._config.prompts.changes_not_done.format(
+                lines="\n".join(f"- {receipt.line()}" for receipt in not_done)
+            )
         claims = re.search(self._config.mcp.claim_pattern, reply, re.IGNORECASE)
         failed = next((a for a in self._activity.actions if a.failed), None)
         if claims and failed is not None:
@@ -497,9 +528,28 @@ class Sia:
             return self._config.prompts.failed_step.format(
                 tool=failed.tool.split("__")[-1], error=failed.result.removeprefix("failed: ")[:120]
             )
-        if self._activity.tools_run:
+        if any(receipt.done for receipt in changes):
             return ""
         return self._config.prompts.unconfirmed_change if claims else ""
+
+    def _turn_state(self) -> tuple[str, bool]:
+        """Whose turn this is (the conversation) and whether it read text that may hold orders."""
+        return str(self._memory.conversation_id or "chat"), self._activity.read_the_web
+
+    def _governed(
+        self, tools: list[BaseTool], kind: Kind, reads: tuple[str, ...] = ()
+    ) -> list[BaseTool]:
+        """``tools`` put under the execution policy (those named in ``reads`` only read)."""
+        return [
+            Governed(
+                tool,
+                Kind.READ if tool.name in reads else kind,
+                self._executor,
+                self._turn_state,
+                self._config.prompts,
+            )
+            for tool in tools
+        ]
 
     def handle(self, text: str) -> Generator[str]:
         """Stream the text of the reply to one user message.

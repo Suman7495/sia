@@ -92,6 +92,7 @@ class FakeAgent:
         personal: Any = None,
         mcp: Any = None,
         jobs: Any = None,
+        executor: Any = None,
     ) -> None:
         create_error = type(self).create_error
         if create_error is not None:
@@ -170,6 +171,7 @@ class StreamingFakeAgent:
         personal: Any = None,
         mcp: Any = None,
         jobs: Any = None,
+        executor: Any = None,
     ) -> None:
         create_error = type(self).create_error
         if create_error is not None:
@@ -450,3 +452,25 @@ class EchoTool(BaseTool):
 
     def _run(self, text: str) -> str:
         return text
+
+
+class OpenCatalog:
+    """Every tool of every app is offered to chat and only reads (to test what a tool returns)."""
+
+    def lookup(self, server: str, tool: str) -> Any:
+        from sia.execution.policy import ToolInfo
+
+        return ToolInfo(False, True, True)
+
+
+def open_executor(hub: Any) -> Any:
+    """An executor over ``hub`` that lets every call through as a read."""
+    from sia.config import ExecutionSettings
+    from sia.execution.executor import Executor
+    from sia.execution.grants import Grants
+    from sia.execution.policy import Policy
+    from sia.prompts import Prompts
+
+    return Executor(
+        Policy(Grants(), OpenCatalog()), ExecutionSettings(), Prompts(), hub=lambda: hub
+    )

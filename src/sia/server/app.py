@@ -104,6 +104,7 @@ class AppRequest(BaseModel):
     args: list[str] = Field(default_factory=list, max_length=100)
     env: dict[str, str] = Field(default_factory=dict, max_length=50)
     allow_actions: bool = False
+    reads: list[str] = Field(default_factory=list, max_length=200)
     token: str = Field(default="", max_length=1000)
 
 
@@ -600,6 +601,7 @@ class SiaServer:
                 args=tuple(body.args),
                 env=dict(body.env),
                 allow_actions=body.allow_actions,
+                reads=tuple(body.reads),
             )
         try:
             await asyncio.to_thread(self._service.add_app, server)

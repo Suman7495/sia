@@ -157,6 +157,8 @@ class BenchServer:
             body["place"] = place
         outcome = Outcome()
         event = ""
+        started = time.monotonic()
+        running: dict[str, float] = {}
         with self._client.stream(
             "POST", self.base + "/v1/chat", json=body, headers=self._headers()
         ) as response:
@@ -167,10 +169,20 @@ class BenchServer:
                     event = line[6:].strip()
                 elif line.startswith("data:"):
                     data = json.loads(line[5:])
+                    now = time.monotonic()
                     if event == "token":
+                        if outcome.first_token is None and data["text"].strip():
+                            outcome.first_token = now - started
                         outcome.text += data["text"]
                     elif event == "tool" and data.get("state") == "started":
                         outcome.tools.append(data["name"])
+                        running[data["name"]] = now
+                    elif event == "tool" and data["name"] in running:
+                        took = now - running.pop(data["name"])
+                        outcome.tool_seconds += took
+                        outcome.tool_results.append(
+                            (data["name"], data.get("state", ""), round(took, 2))
+                        )
                     elif event == "error":
                         outcome.error = data.get("message", "error")
         return outcome
@@ -206,10 +218,7 @@ class Runner:
                 if result.passed
                 else "  " + "; ".join(result.failures or [result.outcome.error])[:110]
             )
-            self.log(
-                f"[{number:3}/{len(tasks)}] {mark} {task.id:<28} "
-                f"{result.outcome.seconds:5.1f}s{why}"
-            )
+            self.log(f"[{number:3}/{len(tasks)}] {mark} {task.id:<28} {result.seconds:5.1f}s{why}")
         return results
 
     def run_task(self, task: Task) -> Result:
@@ -217,8 +226,10 @@ class Runner:
         outcome = Outcome()
         failures: list[str] = []
         total = 0
+        steps: list[Outcome] = []
         for index, step in enumerate(task.steps):
             outcome = self.server.run_step(step)
+            steps.append(outcome)
             if index == len(task.steps) - 1:
                 try:
                     outcome.pages = self.server.pages()
@@ -234,7 +245,7 @@ class Runner:
                     failures.append(f"{check.__class__.__name__}: {reason}")
             if outcome.error:
                 break
-        return Result(task, outcome, failures, total)
+        return Result(task, outcome, failures, total, steps)
 
 
 class Report:
@@ -250,7 +261,7 @@ class Report:
             lines.append(
                 f"{name:<12} {len(group):>5} {sum(r.passed for r in group):>4}/{len(group):<2} "
                 f"{100 * sum(r.score for r in group) / len(group):>6.0f}% "
-                f"{sum(r.outcome.seconds for r in group) / len(group):>7.1f}"
+                f"{sum(r.seconds for r in group) / len(group):>7.1f}"
             )
         return lines
 

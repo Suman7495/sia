@@ -51,7 +51,6 @@ class Memory:
         self,
         personal: PersonalMemory,
         prompts: Prompts,
-        blocked: Callable[[], bool],
         conversation_id: Callable[[], int | None],
     ) -> None:
         """Create it.
@@ -59,7 +58,6 @@ class Memory:
         Args:
             personal: Where facts and conversations are kept.
             prompts: Where the refusal text comes from.
-            blocked: Whether writing is refused right now, because the web was read this turn.
             conversation_id: The conversation in progress, left out of searches.
         """
         self._facts: FactStore = personal.facts
@@ -68,13 +66,10 @@ class Memory:
         self._tasks = personal.tasks
         self._settings: MemorySettings = personal.settings
         self._prompts = prompts
-        self._blocked = blocked
         self._conversation_id = conversation_id
 
     def remember(self, fact: str) -> str:
         """Store ``fact``. Returns what to tell the model."""
-        if self._blocked():
-            return self._prompts.memory_web_refusal
         try:
             stored, new = self._facts.add(fact)
         except MemoryRefused as error:
@@ -83,8 +78,6 @@ class Memory:
 
     def forget(self, query: str, number: int | None = None) -> str:
         """Delete the fact ``query`` finds. If several match, list them to choose from."""
-        if self._blocked():
-            return self._prompts.memory_web_refusal
         matches = self._facts.search(query, self._settings.recall_results)
         if number is not None:
             chosen = [fact for fact in matches if fact.id == number]
@@ -217,20 +210,18 @@ class MemoryTools:
     def create(
         personal: PersonalMemory | None,
         prompts: Prompts,
-        blocked: Callable[[], bool],
         conversation_id: Callable[[], int | None],
     ) -> list[BaseTool]:
         """Return the tools, or none when memory is off.
 
         Args:
             personal: The memory, or ``None`` when it is off.
-            prompts: Where the descriptions and the refusal text come from.
-            blocked: Whether writing is refused right now (the web was read this turn).
+            prompts: Where the descriptions come from.
             conversation_id: The conversation in progress.
         """
         if personal is None:
             return []
-        memory = Memory(personal, prompts, blocked, conversation_id)
+        memory = Memory(personal, prompts, conversation_id)
         return [
             Remember(memory, prompts.remember_tool),
             Forget(memory, prompts.forget_tool),

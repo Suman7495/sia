@@ -1,6 +1,6 @@
 """Tasks that run in the background, with the user's approval for any change."""
 
-from sia.jobs.approvals import Approval, Approvals
+from sia.execution.approvals import Approval, Approvals
 from sia.jobs.core import (
     Job,
     JobBlocked,

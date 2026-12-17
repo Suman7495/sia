@@ -36,6 +36,7 @@ class Approval:
     choice: int | None = None
     text: str = ""
     asked: float = field(default_factory=time.time)
+    on_approve: Callable[[Approval], None] | None = field(default=None, repr=False, compare=False)
     event: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
 
     def public(self) -> dict[str, object]:
@@ -103,6 +104,31 @@ class Approvals:
             return None
         return item.choice, item.text
 
+    def request(
+        self,
+        title: str,
+        detail: str,
+        options: list[str],
+        on_approve: Callable[[Approval], None],
+    ) -> Approval:
+        """Put a question that nobody waits for (from chat).
+
+        ``on_approve`` runs if the user says yes. The model's turn goes on (the action is reported
+        as not done); what the answer allows is decided by ``on_approve``, which runs only from
+        :meth:`answer`, that is, from the user.
+        """
+        item = Approval(0, 0, title, detail, options, on_approve=on_approve)
+        with self._lock:
+            item.id = next(self._ids)
+            self._items[item.id] = item
+        return item
+
+    def is_pending(self, approval: int) -> bool:
+        """Whether the question ``approval`` still waits for an answer."""
+        with self._lock:
+            item = self._items.get(approval)
+        return item is not None and item.state == "pending"
+
     def _wait(self, item: Approval, cancelled: Callable[[], bool]) -> Approval:
         with self._lock:
             item.id = next(self._ids)
@@ -130,6 +156,8 @@ class Approvals:
                 return False
             item.choice, item.text = (choice if valid else None), text.strip()[:300]
         self._settle(item, "approved" if allow else "declined")
+        if allow and item.on_approve is not None:
+            item.on_approve(item)
         return True
 
     def pending(self) -> list[Approval]:

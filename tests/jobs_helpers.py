@@ -11,7 +11,10 @@ from types import SimpleNamespace
 from typing import Any
 from xml.etree import ElementTree
 
-from sia.config import JobSettings
+from sia.config import ExecutionSettings, JobSettings
+from sia.execution.executor import Executor
+from sia.execution.grants import Grants
+from sia.execution.policy import Policy, ToolInfo
 from sia.jobs import (
     Approvals,
     JobKinds,
@@ -21,7 +24,7 @@ from sia.jobs import (
     OutputFolder,
 )
 from sia.mcp.hub import ServerStatus
-from sia.prompts import JobPrompts
+from sia.prompts import JobPrompts, Prompts
 from sia.tools.web import PageContent, SearchHit, WebError
 
 PROMPTS = JobPrompts()
@@ -187,6 +190,20 @@ class FakeHub:
         return [args for _, name, args in self.calls if name == tool]
 
 
+class FakeCatalog:
+    """The policy's view of a ``FakeHub``: every tool offered; those that only look are reads."""
+
+    READS = ("list", "get", "search", "find", "notion-search", "notion-fetch")
+
+    def __init__(self, hub: FakeHub | None) -> None:
+        self.hub = hub
+
+    def lookup(self, server: str, tool: str) -> ToolInfo | None:
+        if self.hub is None or tool not in self.hub.servers.get(server, []):
+            return None
+        return ToolInfo(False, True, tool.startswith(self.READS))
+
+
 class FakeMailDomains:
     """Which domains take mail (``None``: unknown); a domain not listed takes mail."""
 
@@ -233,6 +250,14 @@ class Rig:
             prompts=PROMPTS,
             outputs=self.outputs,
             approvals=self.approvals,
+            executor=Executor(
+                Policy(Grants(), FakeCatalog(hub)),
+                ExecutionSettings(),
+                Prompts(),
+                self.approvals,
+                hub=lambda: hub,  # type: ignore[arg-type, return-value]
+            ),
+            execution=ExecutionSettings(),
             leads=leads,
             mail_domains=mail_domains,
             linkedin=linkedin,

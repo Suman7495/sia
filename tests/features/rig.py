@@ -27,6 +27,7 @@ from jobs_helpers import ScriptedModel
 from sia.agent.models import ModelFactory
 from sia.config import JobSettings, ServerSettings, SiaConfig
 from sia.mcp import McpConfigFile, McpServerConfig
+from sia.mcp.presets import McpPresets
 from sia.server.app import SiaServer
 from sia.server.service import ServiceState
 from sia.tools.system import SystemTools
@@ -391,6 +392,7 @@ class Mailbox:
             args=(str(self.SERVER),),
             env={"MAIL_STORE": str(self.store)},
             allow_actions=True,
+            reads=McpPresets.MAIL_READS,
         )
 
     def calls(self, tool: str) -> list[dict[str, Any]]:

@@ -14,11 +14,12 @@ from urllib.parse import parse_qs
 import pytest
 from mcp.shared.auth import OAuthClientInformationFull
 
+from helpers import open_executor
 from sia.config import McpSettings
 from sia.mcp import McpAuthExpired, McpHub, McpServerConfig
 from sia.mcp.hub import AuthReplies
 from sia.mcp.oauth import TokenFile
-from sia.mcp.tools import ErrorText
+from sia.mcp.text import ErrorText
 
 FLAKY = str(Path(__file__).with_name("mcp_flaky_server.py"))
 
@@ -467,7 +468,15 @@ class TestSignInReplies:
 
         hub, _ = faked([text_result(self.M365)])
         remote = SimpleNamespace(name="list-mail-messages", input_schema={"type": "object"})
-        tool = McpTool(hub, "fake", remote, Prompts(), "fake__list", "d")  # type: ignore[arg-type]
+        tool = McpTool(
+            hub,
+            "fake",
+            remote,  # type: ignore[arg-type]
+            Prompts(),
+            "fake__list",
+            "d",
+            executor=open_executor(hub),
+        )
         assert tool.invoke({}).startswith("Error: fake needs you to sign in again")
 
 
@@ -574,7 +583,15 @@ class TestPlainErrors:
 
         hub, _ = faked([text_result(self.TRASH, is_error=True)])
         remote = SimpleNamespace(name="notion-update-page", input_schema={"type": "object"})
-        tool = McpTool(hub, "fake", remote, Prompts(), "fake__update", "d")  # type: ignore[arg-type]
+        tool = McpTool(
+            hub,
+            "fake",
+            remote,  # type: ignore[arg-type]
+            Prompts(),
+            "fake__update",
+            "d",
+            executor=open_executor(hub),
+        )
         out = tool.invoke({})
         assert (
             out == "Error: This page is in the trash. It must be restored before it can be updated."

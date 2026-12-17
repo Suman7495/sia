@@ -5,82 +5,23 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, ClassVar
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from langchain_core.tools import BaseTool
 from mcp.types import Tool
 
-from sia.config import McpSettings
+from sia.config import ExecutionSettings, McpSettings
+from sia.execution.types import Origin, Status
+from sia.mcp.catalog import McpCatalog
 from sia.mcp.config import McpServerConfig
-from sia.mcp.hub import McpAuthExpired, McpHub, ServerStatus
+from sia.mcp.hub import McpHub, ServerStatus
 from sia.prompts import Prompts
 
+if TYPE_CHECKING:
+    from sia.execution.executor import Executor
+
 logger = logging.getLogger(__name__)
-
-
-class ErrorText:
-    """Makes what an app answers short and plain for the model, and cuts long results cleanly."""
-
-    #: Most characters of an error given to the model.
-    MAX_ERROR: ClassVar[int] = 400
-    SENTENCE: ClassVar[re.Pattern[str]] = re.compile(r"[^.!?]*[.!?]")
-
-    @classmethod
-    def plain(cls, text: str) -> str:
-        """An error as one plain sentence.
-
-        Apps often answer a refusal as JSON that holds more JSON as text (Notion's
-        ``APIResponseError``, with a ``body`` that is itself JSON): the inner ``message`` is
-        what the model and the user need.
-        """
-        message = cls._message(text.strip())
-        message = " ".join(message.split())
-        return message[: cls.MAX_ERROR] + ("…" if len(message) > cls.MAX_ERROR else "")
-
-    @classmethod
-    def _message(cls, text: str, depth: int = 0) -> str:
-        if depth > 3 or not text.startswith(("{", "[", '"')):
-            return text
-        try:
-            data = json.loads(text)
-        except ValueError:
-            return text
-        found = cls._find(data)
-        return cls._message(found, depth + 1) if found else text
-
-    @classmethod
-    def _find(cls, data: Any) -> str:
-        """The human sentence in a decoded error: ``message``, else ``error``, else its ``body``."""
-        if isinstance(data, str):
-            return data
-        if isinstance(data, list):
-            return next((found for item in data if (found := cls._find(item))), "")
-        if not isinstance(data, dict):
-            return ""
-        for key in ("message", "error_description", "detail", "error", "body", "msg"):
-            value = data.get(key)
-            if isinstance(value, dict | list):
-                value = cls._find(value)
-            if isinstance(value, str) and value.strip():
-                return value
-        return ""
-
-    @staticmethod
-    def cut(text: str, limit: int) -> str:
-        """``text`` cut at a line end (else a space) within ``limit``, saying how much is left."""
-        if len(text) <= limit:
-            return text
-        head = text[:limit]
-        for mark in ("\n", " "):
-            at = head.rfind(mark)
-            if at >= limit // 2:
-                head = head[:at]
-                break
-        left = len(text) - len(head)
-        return (
-            f"{head.rstrip()}\n[shortened: {left} more characters. Ask for a narrower result, "
-            "or for one page, section or item, to see the rest.]"
-        )
 
 
 class McpTool(BaseTool):
@@ -106,6 +47,8 @@ class McpTool(BaseTool):
         name: str,
         description: str,
         schema: dict[str, Any] | None = None,
+        executor: Executor | None = None,
+        turn: Callable[[], tuple[str, bool]] | None = None,
     ) -> None:
         """Create the tool.
 
@@ -117,6 +60,10 @@ class McpTool(BaseTool):
             name: The name given to the model.
             description: What the model is told, already shortened.
             schema: The argument list the model is told, already compacted.
+            executor: Runs the call under the policy (shared with the rest of the agent). Without
+                one the tool makes its own, which allows reads only.
+            turn: Says whose turn this is and whether it has read untrusted text: ``(scope,
+                untrusted)``.
         """
         arguments = schema or remote.input_schema or {"type": "object", "properties": {}}
         super().__init__(name=name, description=description, args_schema=arguments)
@@ -125,6 +72,8 @@ class McpTool(BaseTool):
         self.server = server
         self.remote_name = remote.name
         self._prompts = prompts
+        self._executor = executor
+        self._turn = turn or (lambda: ("", False))
 
     @property
     def arguments(self) -> dict[str, Any]:
@@ -137,34 +86,21 @@ class McpTool(BaseTool):
         return len(self.name) + len(self.description) + len(json.dumps(self._arguments))
 
     def _run(self, **arguments: Any) -> str:
-        """Call the app's tool; return its result as text, or ``Error: ...``."""
-        try:
-            result = self._hub.call(self.server, self.remote_name, arguments)
-        except McpAuthExpired as error:
-            return f"Error: {error}"
-        except Exception as error:
-            logger.info("%s failed: %s", self.name, error)
-            logger.debug("%s failed in full: %r", self.name, error)
-            return f"Error: {ErrorText.plain(str(error))}"
-        text = self._text(result)
-        failed = bool(getattr(result, "is_error", False))
-        if failed:
-            logger.debug("%s answered with an error: %s", self.name, text[:2000])
-            text = ErrorText.plain(text)
-        text = ErrorText.cut(text, self._hub.settings.max_result_chars)
-        notice = self._prompts.mcp_notice.format(server=self.server)
-        return f"Error: {text}" if failed else f"{notice}\n{text}"
+        """Call the app's tool through the executor; return what it gave, or why it did not."""
+        # Imported here: the executor imports this package for the hub's error types.
+        from sia.execution.executor import Executor  # pylint: disable=import-outside-toplevel
 
-    @staticmethod
-    def _text(result: Any) -> str:
-        """The text of a result: its text parts, or its structured content as JSON."""
-        parts = [part.text for part in result.content if getattr(part, "type", "") == "text"]
-        if parts:
-            return "\n".join(parts)
-        structured = getattr(result, "structured_content", None)
-        if structured:
-            return json.dumps(structured, ensure_ascii=False)
-        return "[the result has no text]"
+        executor = self._executor or Executor.standalone(
+            self._hub, ExecutionSettings(), self._prompts, self._hub.settings.max_result_chars
+        )
+        scope, untrusted = self._turn()
+        request = executor.request(
+            Origin.CHAT, self.server, self.remote_name, arguments, scope, untrusted
+        )
+        result = executor.call(request)
+        if result.status is Status.SUCCEEDED:
+            return f"{self._prompts.mcp_notice.format(server=self.server)}\n{result.evidence}"
+        return executor.tell(result)
 
 
 class McpTools:
@@ -219,6 +155,8 @@ class McpTools:
         servers: list[McpServerConfig],
         settings: McpSettings,
         prompts: Prompts,
+        executor: Executor | None = None,
+        turn: Callable[[], tuple[str, bool]] | None = None,
     ) -> list[BaseTool]:
         """The tools to give the model; the status records why each of the others is not given.
 
@@ -242,7 +180,7 @@ class McpTools:
                 continue  # only tasks use it: no tool of it is prompt text for the chat
             for remote in hub.tools(server.name):
                 reason = cls._why_not(server, remote)
-                tool = cls._tool(hub, server.name, remote, settings, prompts)
+                tool = cls._tool(hub, server.name, remote, settings, prompts, executor, turn)
                 if reason is None and spent + tool.size > settings.max_prompt_chars:
                     reason = (
                         f"left out: it needs {tool.size} characters of prompt and only "
@@ -279,7 +217,14 @@ class McpTools:
 
     @classmethod
     def _tool(
-        cls, hub: McpHub, server: str, remote: Tool, settings: McpSettings, prompts: Prompts
+        cls,
+        hub: McpHub,
+        server: str,
+        remote: Tool,
+        settings: McpSettings,
+        prompts: Prompts,
+        executor: Executor | None = None,
+        turn: Callable[[], tuple[str, bool]] | None = None,
     ) -> McpTool:
         name = cls._name(server, remote.name)
         hint = settings.tool_hints.get(remote.name)
@@ -287,18 +232,15 @@ class McpTools:
         if not hint and len(description) > settings.max_description_chars:
             description = description[: settings.max_description_chars].rstrip() + "…"
         schema = cls.compact(remote.input_schema or {"type": "object", "properties": {}})
-        return McpTool(hub, server, remote, prompts, name, description, schema)
+        return McpTool(hub, server, remote, prompts, name, description, schema, executor, turn)
 
     @staticmethod
     def _why_not(server: McpServerConfig, remote: Tool) -> str | None:
         """Why a tool is not offered, or ``None`` if it is."""
+        if McpCatalog.offered(server, remote):
+            return None
         if server.tools is not None:
-            return None if remote.name in server.tools else "not ticked in Settings"
-        if server.allow_actions:
-            return None
-        hints = remote.annotations
-        if hints is not None and hints.read_only_hint:
-            return None
+            return "not ticked in Settings"
         return "may change things: tick it in Settings to allow it"
 
     @classmethod

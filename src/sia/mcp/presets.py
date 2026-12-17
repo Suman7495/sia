@@ -122,10 +122,27 @@ class McpPresets:
         ]
 
     @classmethod
+    def catalog_entry(cls, server: McpServerConfig) -> McpPreset | None:
+        """The ready-made app that ``server`` is, as configured (``None`` for one typed in)."""
+        for preset in cls.all():
+            made = preset.server
+            if server.url:
+                if server.url == made.url:
+                    return preset
+            elif server.command == made.command and server.args == made.args:
+                return preset
+        return None
+
+    @classmethod
     def find(cls, preset_id: str) -> McpPreset | None:
         """The preset called ``preset_id``, if there is one."""
         return next((preset for preset in cls.all() if preset.id == preset_id), None)
 
+    MAIL_READS: ClassVar[tuple[str, ...]] = (
+        "list-mail-messages",
+        "list-mail-folder-messages",
+        "get-mail-message",
+    )
     MAIL_TOOLS: ClassVar[str] = (
         "^(list-mail-messages|list-mail-folder-messages|get-mail-message|create-draft-email)$"
     )
@@ -152,6 +169,7 @@ class McpPresets:
                 command="npx",
                 args=("-y", cls.PACKAGE, "--preset", "mail", "--enabled-tools", cls.MAIL_TOOLS),
                 tasks_only=True,
+                reads=cls.MAIL_READS,
             ),
             signin_args=("--login",),
         )

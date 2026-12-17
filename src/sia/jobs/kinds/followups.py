@@ -90,7 +90,11 @@ class FollowUpJob(Job):
         made = 0
         if not mailbox.can_draft:
             made = -1
-        elif ctx.approve(prompts.followups_approve.format(count=len(drafts)), self._detail(drafts)):
+        elif ctx.approve(
+            prompts.followups_approve.format(count=len(drafts)),
+            self._detail(drafts),
+            allows=(ctx.settings.mail_draft_tool,),
+        ):
             for number, (message, body) in enumerate(drafts, start=1):
                 ctx.step(
                     prompts.step_saving_drafts.format(number=number, total=len(drafts)),

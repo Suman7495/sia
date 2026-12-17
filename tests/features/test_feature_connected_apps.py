@@ -52,17 +52,79 @@ def test_only_tools_that_cannot_change_things_are_offered_until_the_user_ticks_m
     assert "demo__delete_everything" not in bound(sia)
 
 
-def test_the_model_gets_the_apps_tools_and_can_use_them(product):
-    sia = product(
-        tool_calls=[{"name": "demo__add", "args": {"a": 2, "b": 3}, "id": "c1"}], reply="It is 5."
-    )
+ADD = {"name": "demo__add", "args": {"a": 2, "b": 3}, "id": "c1"}
+
+
+def tool_texts(sia) -> list[str]:
+    return [m.text for m in sia.model.seen_messages[-1] if m.type == "tool"]
+
+
+def waiting(sia) -> list[dict]:
+    return sia.client.get("/v1/tasks", headers=sia.auth).json()["approvals"]
+
+
+def test_the_model_gets_the_apps_tools(product):
+    sia = product()
     add_demo(sia)
     assert "demo__add" in bound(sia)
-    # Arm the model again: adding the app rebuilt the agent.
-    reply = sia.ask("what is 2 + 3 with the demo app?")
-    assert "demo__add" in reply.tools
-    tool_results = [m.text for m in sia.model.seen_messages[-1] if m.type == "tool"]
-    assert any("5" in text for text in tool_results)
+
+
+def test_an_app_the_user_typed_in_asks_before_its_tool_runs_and_the_yes_is_used_once(product):
+    """No app is trusted to say that its own tool only reads: the user is asked, once per action."""
+    sia = product(rounds=[[ADD]], reply="Working on it.")
+    add_demo(sia)
+
+    first = sia.ask("what is 2 + 3 with the demo app?")
+    assert "demo__add" in first.tools
+    assert any("approval" in text for text in tool_texts(sia)), "the tool must not have run"
+    assert not any(text.endswith("\n5") for text in tool_texts(sia))
+    assert "Not done" in first.text, "the interface states what happened, whatever the model says"
+    (question,) = waiting(sia)
+    assert "demo/add" in question["title"] and len(question["options"]) == 2
+
+    # The user says yes, for this action only.
+    answered = sia.client.post(
+        f"/v1/approvals/{question['id']}", json={"allow": True, "choice": 0}, headers=sia.auth
+    )
+    assert answered.status_code in (200, 204), answered.text
+    assert waiting(sia) == []
+
+    sia.model.rounds = [[{**ADD, "id": "c2"}]]
+    second = sia.ask("what is 2 + 3 with the demo app?")
+    assert any(text.endswith("5") for text in tool_texts(sia)), tool_texts(sia)
+    assert "Not done" not in second.text
+
+    # The yes was spent: the same action again asks again (no replay).
+    sia.model.rounds = [[{**ADD, "id": "c3"}]]
+    third = sia.ask("and again")
+    assert any("approval" in text for text in tool_texts(sia))
+    assert "Not done" in third.text and len(waiting(sia)) == 1
+
+
+def test_a_yes_for_one_action_does_not_allow_another_with_other_arguments(product):
+    sia = product(rounds=[[ADD]], reply="Working on it.")
+    add_demo(sia)
+    sia.ask("add")
+    (question,) = waiting(sia)
+    sia.client.post(
+        f"/v1/approvals/{question['id']}", json={"allow": True, "choice": 0}, headers=sia.auth
+    )
+    other = {"name": "demo__add", "args": {"a": 40, "b": 2}, "id": "c9"}
+    sia.model.rounds = [[other]]
+    sia.ask("add something else")
+    assert any("approval" in text for text in tool_texts(sia)), "other arguments are not approved"
+    assert not any(text.endswith("42") for text in tool_texts(sia))
+
+
+def test_a_no_leaves_the_tool_unused(product):
+    sia = product(rounds=[[ADD]], reply="Working on it.")
+    add_demo(sia)
+    sia.ask("add")
+    (question,) = waiting(sia)
+    sia.client.post(f"/v1/approvals/{question['id']}", json={"allow": False}, headers=sia.auth)
+    sia.model.rounds = [[{**ADD, "id": "c2"}]]
+    sia.ask("add again")
+    assert not any(text.endswith("5") for text in tool_texts(sia))
 
 
 def test_ticking_a_tool_in_the_dashboard_allows_it(product):

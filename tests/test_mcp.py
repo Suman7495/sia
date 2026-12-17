@@ -37,8 +37,13 @@ def replace_mcp(config, **changes):
     return replace(config, mcp=replace(config.mcp, **changes))
 
 
+#: The demo server's tools that only read, as the user has said (the others change things).
+DEMO_READS = ("add", "shout", "big", "fail")
+
+
 def demo(**overrides) -> McpServerConfig:
-    return McpServerConfig(name="demo", command=sys.executable, args=(SERVER,), **overrides)
+    settings = {"reads": DEMO_READS, **overrides}
+    return McpServerConfig(name="demo", command=sys.executable, args=(SERVER,), **settings)
 
 
 @pytest.fixture(name="hub")

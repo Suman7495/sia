@@ -111,7 +111,9 @@ class MeetingJob(Job):
 
         notes_app = ctx.app_with(settings.notes_page_tool)
         if notes_app and ctx.approve(
-            prompts.meeting_approve_page.format(app=notes_app), notes[: settings.chunk_chars]
+            prompts.meeting_approve_page.format(app=notes_app),
+            notes[: settings.chunk_chars],
+            allows=(settings.notes_page_tool,),
         ):
             made = ctx.isolated(
                 "notes page", lambda: Notion(ctx, notes_app).create_page(title, notes), None
@@ -120,7 +122,9 @@ class MeetingJob(Job):
         if (
             recap
             and ctx.app_with(settings.mail_draft_tool)
-            and ctx.approve(prompts.meeting_approve_draft, recap)
+            and ctx.approve(
+                prompts.meeting_approve_draft, recap, allows=(settings.mail_draft_tool,)
+            )
         ):
             saved_draft = ctx.isolated(
                 "follow-up draft",

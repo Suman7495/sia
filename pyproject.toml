@@ -53,7 +53,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = [".", "tests"]
 addopts = "-ra --strict-markers --strict-config -m 'not live'"
 markers = [
   "feature(name): guards one row of the README feature table; every row needs at least one test",

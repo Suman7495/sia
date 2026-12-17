@@ -17,15 +17,16 @@ from typing import Any, ClassVar
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from sia.config import JobSettings
-from sia.jobs.approvals import Approvals
+from sia.config import ExecutionSettings, JobSettings
+from sia.execution.approvals import Approvals
+from sia.execution.executor import Executor
+from sia.execution.types import ActionResult, Origin, Status
 from sia.jobs.history import LeadHistory, PatternBook
 from sia.jobs.linkedin import LinkedInLog, LinkedInSender
 from sia.jobs.mailcheck import MailboxChecker, MailDomains
 from sia.jobs.outputs import OutputFolder
 from sia.jobs.schema import Schema
 from sia.mcp import McpHub
-from sia.mcp.tools import McpTool
 from sia.memory import PersonalMemory
 from sia.prompts import JobPrompts
 from sia.tools.research import PageFetcher, Researcher
@@ -40,6 +41,13 @@ class JobCancelled(Exception):
 
 class JobFailed(Exception):
     """The task, or one item of it, cannot go on; the message says why, for the user."""
+
+
+class JobOutcomeUnknown(JobFailed):
+    """A change was sent and the answer was lost: it may or may not have been done.
+
+    Whoever catches it must not make the change again, and must say that it is not known.
+    """
 
 
 class JobBlocked(JobFailed):
@@ -133,6 +141,8 @@ class JobServices:
         prompts: The task's wording for the model.
         outputs: Where files go.
         approvals: Where questions to the user go.
+        executor: Runs every call to a connected app, under the policy.
+        execution: How long and how far an approval reaches.
         skip_hosts: Sites never worth reading (login walls, video).
         leads: What earlier lead lists delivered, so a new one is new; ``None`` keeps nothing.
         mail_domains: Tells whether a company's domain receives mail; ``None`` does not check.
@@ -155,6 +165,8 @@ class JobServices:
     prompts: JobPrompts
     outputs: OutputFolder
     approvals: Approvals
+    executor: Executor
+    execution: ExecutionSettings
     skip_hosts: frozenset[str] = frozenset()
     leads: LeadHistory | None = None
     mail_domains: MailDomains | None = None
@@ -386,17 +398,31 @@ class JobContext:
 
     # -- the user ----------------------------------------------------------------------------
 
-    def approve(self, title: str, detail: str) -> bool:
-        """Ask the user; return whether they said yes. Nothing that changes anything without it."""
+    def approve(self, title: str, detail: str, allows: tuple[str, ...] = ()) -> bool:
+        """Ask the user; return whether they said yes. Nothing that changes anything without it.
+
+        Args:
+            title: The question.
+            detail: What would be done.
+            allows: The tools (of any app) that a yes lets this task use to change things. A yes
+                allows nothing else: a call to any other changing tool is refused.
+        """
         self.check()
         self.record.step = f"Waiting for your answer: {title}"
         self._changed()
         answer = self.services.approvals.ask(self.record.id, title, detail, self.cancelled)
         self.check()  # a stop while waiting ends the task: it is not a "no" to carry on after
+        if answer:
+            self.allow(allows)
         return answer
 
     def choose(
-        self, title: str, detail: str, options: list[str], allow_text: bool = False
+        self,
+        title: str,
+        detail: str,
+        options: list[str],
+        allow_text: bool = False,
+        allows: tuple[str, ...] = (),
     ) -> tuple[int | None, str] | None:
         """Ask the user where or which; ``None`` if they said no. Like :meth:`approve`."""
         self.check()
@@ -406,6 +432,8 @@ class JobContext:
             self.record.id, title, detail, options, self.cancelled, allow_text
         )
         self.check()
+        if answer is not None:
+            self.allow(allows)
         return answer
 
     def about_the_user(self) -> str:
@@ -467,32 +495,55 @@ class JobContext:
         """The arguments a tool takes, by name, as the app describes them (empty if unknown)."""
         return Schema.properties(self.schema(app, tool))
 
+    def act(self, app: str, tool: str, arguments: dict[str, Any]) -> ActionResult:
+        """Call a tool of a connected app under the policy; the typed result, whatever it was.
+
+        A change is made only if the user allowed it for this task (:meth:`approve`, or their own
+        command that started it). Nothing is retried here.
+        """
+        self.check()
+        executor = self.services.executor
+        request = executor.request(Origin.TASK, app, tool, arguments, self.scope)
+        return executor.call(request, self.cancelled)
+
+    @property
+    def scope(self) -> str:
+        """Whose authorisation counts for this task's actions."""
+        return f"task:{self.record.id}"
+
+    def allow(self, tools: tuple[str, ...]) -> None:
+        """Let this task use ``tools`` (of any app) to change things, within a task's limits."""
+        execution = self.services.execution
+        for tool in tools:
+            self.services.executor.policy.grants.allow_target(
+                self.scope, f"*/{tool}", execution.task_seconds, execution.task_uses
+            )
+
     def call(self, app: str, tool: str, arguments: dict[str, Any]) -> str:
         """Call a tool of a connected app and return its text.
 
         Raises:
             JobBlocked: If the app is signed out or gone: nothing that needs it can go on.
-            JobFailed: If the call failed; the message is the app's own.
+            JobOutcomeUnknown: If a change was sent and the answer was lost.
+            JobFailed: If the call failed or was not allowed; the message says why.
         """
-        self.check()
-        hub = self.services.hub
-        if hub is None:
-            raise JobBlocked(self.prompts.no_apps)
-        try:
-            result = hub.call(app, tool, arguments)
-        except Exception as error:
-            if getattr(error, "needs_sign_in", False) or self.SIGNED_OUT.search(str(error)):
-                raise JobBlocked(self.prompts.sign_in_again.format(app=app)) from error
-            failure = self.prompts.app_failed.format(app=app, tool=tool, error=error)
-            if "not connected" in str(error):
-                raise JobBlocked(failure) from error
-            raise JobFailed(failure) from error
-        text = McpTool._text(result)
-        if getattr(result, "is_error", False):
-            if self.SIGNED_OUT.search(text):
-                raise JobBlocked(self.prompts.sign_in_again.format(app=app))
-            raise JobFailed(self.prompts.app_failed.format(app=app, tool=tool, error=text[:300]))
-        return text
+        result = self.act(app, tool, arguments)
+        if result.done:
+            return result.evidence
+        prompts = self.prompts
+        if result.status is Status.UNKNOWN:
+            raise JobOutcomeUnknown(prompts.outcome_unknown.format(app=app, detail=result.detail))
+        if result.status is Status.BLOCKED and not result.signed_out:
+            raise JobFailed(prompts.not_authorised.format(app=app, tool=tool))
+        if result.status is Status.CANCELLED:
+            self.check()
+        text = result.detail
+        if result.signed_out or self.SIGNED_OUT.search(text):
+            raise JobBlocked(prompts.sign_in_again.format(app=app))
+        failure = prompts.app_failed.format(app=app, tool=tool, error=text[:300])
+        if "not connected" in text:
+            raise JobBlocked(failure)
+        raise JobFailed(failure)
 
 
 class Job(ABC):
@@ -502,6 +553,15 @@ class Job(ABC):
     title: ClassVar[str]
     # A task the user is waiting for (a reply asked from the bar) does not wait behind long ones.
     interactive: ClassVar[bool] = False
+
+    def user_writes(self, settings: JobSettings) -> tuple[str, ...]:
+        """The tools a task of this kind may change things with because the user started it.
+
+        Only for a task whose start is itself the user's instruction to make that change (a reply
+        asked for with a button saves a draft, and says so). Every other kind returns nothing and
+        asks first (:meth:`JobContext.approve`).
+        """
+        return ()
 
     def preflight(self, ctx: JobContext, request: str) -> None:  # noqa: B027
         """Check at once what the task cannot do without (a folder, an app, the web).
@@ -642,6 +702,7 @@ class JobRunner:
                 return
             record.status = "running"
             self._save()
+            context.allow(job.user_writes(context.settings))
             try:
                 result = job.run(context, record.request)
             except JobCancelled:
@@ -669,6 +730,7 @@ class JobRunner:
                         record.files.append(str(path))
                 self._end(record, "done", summary=result.summary, progress=1.0)
         finally:
+            self._services.executor.policy.grants.clear(context.scope)
             if slot:
                 self._slots.release()
 

@@ -15,6 +15,9 @@ class Outcome:
         text: The reply (chat) or the text written (write).
         tools: Names of the tools that ran, in order.
         seconds: How long it took.
+        first_token: Seconds until the first word of the reply (``None``: none came).
+        tool_seconds: Time spent inside tools (from their started and finished events).
+        tool_results: Each tool that ran, as ``(name, state, seconds)``.
         changed: For a write, whether the edit changed anything.
         mode: For a write, how it was done.
         pages: The fake Notion's pages after the step, by title.
@@ -24,6 +27,9 @@ class Outcome:
     text: str = ""
     tools: list[str] = field(default_factory=list)
     seconds: float = 0.0
+    first_token: float | None = None
+    tool_seconds: float = 0.0
+    tool_results: list[tuple[str, str, float]] = field(default_factory=list)
     changed: bool = True
     mode: str = ""
     pages: dict[str, str] = field(default_factory=dict)
@@ -408,6 +414,8 @@ class Task:
         pages: The fake Notion's pages at the start (title to content).
         trashed: Titles of pages that are in the trash.
         network: Needs the internet (the weather, the web).
+        held_out: Kept out of every ordinary run: it is never used to tune rules or prompts, so
+            its score says how the agent does on tasks nobody fitted it to (``--held-out``).
     """
 
     id: str
@@ -419,6 +427,7 @@ class Task:
     pages: dict[str, str] = field(default_factory=dict)
     trashed: tuple[str, ...] = ()
     network: bool = False
+    held_out: bool = False
 
     @property
     def last(self) -> Step:
@@ -427,12 +436,17 @@ class Task:
 
 @dataclass
 class Result:
-    """How one task went."""
+    """How one task went.
+
+    ``outcome`` is the last step's; ``steps`` holds every step's, and the times here add them all up
+    (the first version reported only the last step's time for a task of several steps).
+    """
 
     task: Task
     outcome: Outcome
     failures: list[str] = field(default_factory=list)
     checks_total: int = 0
+    steps: list[Outcome] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -444,16 +458,53 @@ class Result:
             return 0.0
         return (self.checks_total - len(self.failures)) / self.checks_total
 
+    @property
+    def seconds(self) -> float:
+        """The whole task: every step."""
+        return sum(step.seconds for step in self.steps) if self.steps else self.outcome.seconds
+
+    @property
+    def tool_seconds(self) -> float:
+        """Time inside tools over every step."""
+        return sum(step.tool_seconds for step in self.steps)
+
+    @property
+    def model_seconds(self) -> float:
+        """The whole task minus the time in tools: the model and the rest."""
+        return max(self.seconds - self.tool_seconds, 0.0)
+
+    @property
+    def first_token(self) -> float | None:
+        """Seconds until the first word of the first reply that had one."""
+        for step in self.steps:
+            if step.first_token is not None:
+                return step.first_token
+        return None
+
     def to_json(self) -> dict[str, Any]:
+        first = self.first_token
         return {
             "id": self.task.id,
             "area": self.task.area,
             "category": self.task.category,
+            "held_out": self.task.held_out,
             "passed": self.passed,
             "score": round(self.score, 3),
             "failures": self.failures,
             "error": self.outcome.error,
-            "seconds": round(self.outcome.seconds, 1),
-            "tools": self.outcome.tools,
+            "seconds": round(self.seconds, 1),
+            "first_token": None if first is None else round(first, 2),
+            "tool_seconds": round(self.tool_seconds, 1),
+            "model_seconds": round(self.model_seconds, 1),
+            "tools": [name for step in self.steps for name in step.tools] or self.outcome.tools,
+            "steps": [
+                {
+                    "seconds": round(step.seconds, 1),
+                    "first_token": None if step.first_token is None else round(step.first_token, 2),
+                    "tools": step.tool_results,
+                    "error": step.error,
+                }
+                for step in self.steps
+            ],
             "answer": self.outcome.text[:1200],
         }

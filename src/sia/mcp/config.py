@@ -29,6 +29,9 @@ class McpServerConfig:
         allow_actions: Offer tools that are not marked read-only. Off by default: nothing asks
             the user before a tool sends, deletes or changes something, so those are opt-in.
         enabled: Whether to connect at all.
+        reads: Tools the user accepts as only reading, whatever the app says of them: they run
+        without a question. (An app started with ``--read-only``, or a ready-made app of the
+        catalogue, is trusted to say so itself; any other app's own claim is not.)
         tasks_only: The app is for background tasks (drafting mail, say), never for chat: none of
             its tools go to the model's prompt, so it costs the chat nothing.
         url: The address of a remote app (``https://...``) instead of a program. It signs the
@@ -44,6 +47,7 @@ class McpServerConfig:
     enabled: bool = True
     url: str = ""
     tasks_only: bool = False
+    reads: tuple[str, ...] = ()
 
 
 class McpConfigFile:
@@ -123,6 +127,7 @@ class McpConfigFile:
             env=dict(env),
             tools=None if tools is None else tuple(tools),
             allow_actions=entry.get("allow_actions") is True,
+            reads=tuple(r for r in entry.get("reads", []) if isinstance(r, str)),
             enabled=entry.get("enabled") is not False,
             tasks_only=entry.get("tasks_only") is True or name in McpConfigFile.TASKS_ONLY_APPS,
         )
@@ -166,6 +171,8 @@ class McpConfigFile:
                 entry["tools"] = list(server.tools)
             if server.allow_actions:
                 entry["allow_actions"] = True
+            if server.reads:
+                entry["reads"] = list(server.reads)
             if server.tasks_only:
                 entry["tasks_only"] = True
             if not server.enabled:

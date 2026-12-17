@@ -29,11 +29,15 @@ from sia.agent.models import ModelFactory
 from sia.agent.screen import ScreenContext
 from sia.agent.writer import WriteRequest, WriteResult
 from sia.config import SiaConfig
+from sia.execution.executor import Executor
+from sia.execution.grants import Grants
+from sia.execution.policy import Policy
 from sia.jobs import Approvals, JobKinds, JobRunner, JobServices, OutputFolder
 from sia.jobs.history import LeadHistory, PatternBook
 from sia.jobs.linkedin import ChromeLinkedIn, LinkedInLog
 from sia.jobs.mailcheck import MailboxChecker, MailDomains, SmtpChecker
 from sia.mcp import McpConfigFile, McpHub, McpPresets, McpServerConfig, McpTools
+from sia.mcp.catalog import McpCatalog
 from sia.mcp.oauth import TokenFile
 from sia.mcp.signin import SignIn, SignInState
 from sia.memory import PersonalMemory
@@ -277,6 +281,15 @@ class ChatService:
         self._turn: ChatTurn | None = None
         self._jobs: JobRunner | None = None
         self._approvals = Approvals(config.jobs.approval_seconds)
+        self._grants = Grants()
+        self._executor = Executor(
+            Policy(self._grants, McpCatalog(lambda: self._mcp)),
+            config.execution,
+            config.prompts,
+            self._approvals,
+            hub=lambda: self._mcp,
+            max_result_chars=config.mcp.max_result_chars,
+        )
         self._job_model: tuple[str, BaseChatModel] | None = None
 
     @property
@@ -324,6 +337,7 @@ class ChatService:
                     personal=self._personal,
                     mcp=self._mcp,
                     jobs=self._jobs,
+                    executor=self._executor,
                 )
                 self._agent.warm_up()
             except Exception as error:
@@ -686,6 +700,7 @@ class ChatService:
                 memory=self._memory,
                 personal=self._personal,
                 mcp=hub if hub.servers else None,
+                executor=self._executor,
             )
             candidate.warm_up()
         except BaseException:
@@ -898,6 +913,7 @@ class ChatService:
                 personal=self._personal,
                 mcp=self._mcp,
                 jobs=self._jobs,
+                executor=self._executor,
             )
             candidate.warm_up()
         except BaseException:
@@ -952,6 +968,8 @@ class ChatService:
             prompts=config.prompts.jobs,
             outputs=OutputFolder(root),
             approvals=self._approvals,
+            executor=self._executor,
+            execution=config.execution,
             skip_hosts=frozenset(config.research.skip_hosts),
             leads=LeadHistory(
                 self._mcp_file.parent / "leads_seen.json" if self._mcp_file else None

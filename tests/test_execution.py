@@ -55,6 +55,9 @@ class App:
         part = SimpleNamespace(type="text", text=f"{tool} ok")
         return SimpleNamespace(content=[part], is_error=tool in self.error_result)
 
+    def tool_schema(self, _server: str, _tool: str) -> dict[str, Any]:
+        return {}
+
     def made(self, tool: str) -> list[dict[str, Any]]:
         return [args for _, name, args in self.calls if name == tool]
 
@@ -312,3 +315,58 @@ class TestFingerprint:
         base = ActionRequest(Origin.CHAT, Kind.CHANGE, "m/s", {"a": 1})
         assert base.digest != ActionRequest(Origin.CHAT, Kind.CHANGE, "m/s", {"a": 2}).digest
         assert base.digest != ActionRequest(Origin.CHAT, Kind.CHANGE, "m/t", {"a": 1}).digest
+
+
+class TestWhatTheUserApprovedIsRunByItself:
+    """A small model does not call a tool again after "yes"; Sia makes the approved call."""
+
+    def asked(self, world, arguments=None, scope="c1", choice=0):
+        attempt(world, "mail/send", arguments or {"to": "a@b.c"}, scope=scope)
+        (item,) = world.approvals.pending()
+        world.approvals.answer(item.id, True, choice)
+
+    def test_the_approved_call_is_made_once_with_exactly_the_arguments_that_were_shown(self, world):
+        self.asked(world, {"to": "a@b.c", "body": "hello"})
+        results = world.executor.run_approved("c1")
+        assert [r.status for r in results] == [Status.SUCCEEDED]
+        assert world.app.made("send") == [{"to": "a@b.c", "body": "hello"}]
+        assert world.executor.run_approved("c1") == []  # not again
+
+    def test_the_receipt_is_kept_so_what_is_said_afterwards_can_be_checked(self, world):
+        world.executor.begin_turn()
+        self.asked(world)
+        world.executor.run_approved("c1")
+        assert [r.status for r in world.executor.receipts][-1] is Status.SUCCEEDED
+
+    def test_a_no_runs_nothing(self, world):
+        attempt(world, "mail/send", {"to": "a@b.c"})
+        (item,) = world.approvals.pending()
+        world.approvals.answer(item.id, False)
+        assert world.executor.run_approved("c1") == [] and world.app.calls == []
+
+    def test_another_conversation_does_not_run_it(self, world):
+        self.asked(world, scope="c1")
+        assert world.executor.run_approved("c2") == [] and world.app.calls == []
+
+    def test_an_answer_that_waited_too_long_is_not_run(self, world):
+        self.asked(world)
+        for entries in world.executor._approved.values():
+            entries[:] = [(at - 10_000, request) for at, request in entries]
+        assert world.executor.run_approved("c1") == [] and world.app.calls == []
+
+    def test_a_failure_of_the_approved_call_is_a_failure_not_a_success(self, world):
+        world.app.error_result.add("send")
+        self.asked(world)
+        assert [r.status for r in world.executor.run_approved("c1")] == [Status.FAILED]
+
+    def test_a_for_a_while_answer_runs_this_one_and_leaves_the_rest_of_the_allowance(self, world):
+        self.asked(world, choice=1)
+        assert len(world.executor.run_approved("c1")) == 1
+        assert attempt(world, "mail/send", {"to": "other@x.y"}).done  # still covered, within limits
+
+    def test_only_apps_tools_are_queued_other_actions_ask_again(self, world):
+        request = ActionRequest(Origin.CHAT, Kind.SYSTEM, "open_website", {"url": "x"}, "c1", True)
+        world.executor.run(request, lambda: "opened")
+        (item,) = world.approvals.pending()
+        world.approvals.answer(item.id, True, 0)
+        assert world.executor.run_approved("c1") == []

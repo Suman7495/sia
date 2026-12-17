@@ -7,7 +7,7 @@ from typing import Any, ClassVar, cast
 import pytest
 
 from sia.config import McpSettings, SiaConfig
-from sia.mcp import McpConfigFile, McpHub, McpServerConfig, McpTools
+from sia.mcp import McpConfigFile, McpHub, McpServerConfig, McpTool, McpTools
 from sia.prompts import Prompts
 
 SERVER = str(Path(__file__).with_name("mcp_demo_server.py"))
@@ -933,9 +933,11 @@ class TestWhichToolsTheModelGets:
         hub = self.Hub({"app": [self.tool(f"t{n}", size=40) for n in range(20)]})
         tools = self.create(hub, McpServerConfig("app", "x"), max_prompt_chars=2000)
         status = hub.status()[0]
-        assert 0 < len(tools) < 20 and len(status.offered) == len(tools)
+        listed = [t for t in tools if t.name not in ("find_tools", "use_tool")]
+        assert 0 < len(listed) < 20 and len(status.offered) == len(listed)
         assert "characters of prompt" in status.hidden[0][1]
-        assert sum(t.size for t in tools) <= 2000
+        assert sum(t.size for t in listed if isinstance(t, McpTool)) <= 2000
+        assert {"find_tools", "use_tool"} <= {t.name for t in tools}  # the rest is reachable
 
     def test_the_listing_for_settings_shows_every_tool_with_its_state_and_size(self):
         hub = self.Hub({"app": [self.tool("read"), self.tool("write", read_only=False)]})

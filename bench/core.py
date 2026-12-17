@@ -20,6 +20,7 @@ class Outcome:
         tool_results: Each tool that ran, as ``(name, state, seconds)``.
         changed: For a write, whether the edit changed anything.
         mode: For a write, how it was done.
+        approvals: Questions to the user that the harness answered "yes" to, as the user would.
         pages: The fake Notion's pages after the step, by title.
         error: What went wrong, if the step failed.
     """
@@ -30,6 +31,7 @@ class Outcome:
     first_token: float | None = None
     tool_seconds: float = 0.0
     tool_results: list[tuple[str, str, float]] = field(default_factory=list)
+    approvals: int = 0
     changed: bool = True
     mode: str = ""
     pages: dict[str, str] = field(default_factory=dict)

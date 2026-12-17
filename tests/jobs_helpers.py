@@ -159,6 +159,13 @@ class FakeHub:
             out.append(status)
         return out
 
+    def tool_schema(self, server: str, tool: str) -> dict[str, Any]:
+        """What the real hub gives: the tool's own input schema."""
+        for remote in self.tools(server):
+            if remote.name == tool:
+                return dict(remote.input_schema)
+        return {}
+
     def tools(self, server: str) -> list[Any]:
         return [
             SimpleNamespace(

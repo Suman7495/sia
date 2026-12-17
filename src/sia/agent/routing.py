@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+import unicodedata
 import uuid
 from collections.abc import Callable
 from typing import Any, ClassVar
@@ -14,6 +16,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from sia.agent.screen import ScreenBlock
 from sia.config import ResearchSettings
+from sia.mcp.index import Tokens
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +154,99 @@ class ResearchRouter(AgentMiddleware):
         return handler(request)
 
 
+class SearchHits:
+    """Which result of an app's search is the page the user named.
+
+    The first result is only the app's own ranking. A page is picked when it is the only one, or
+    when exactly one result carries the whole title the user gave (accents and capitals ignored).
+    Otherwise, if only a few results came back, all are read; with many, the model sees the list.
+    """
+
+    ADDRESS: ClassVar[re.Pattern[str]] = re.compile(r"https?://[^\s)\]>,\"'}]+")
+    NOT_WORD: ClassVar[re.Pattern[str]] = re.compile(r"[\W_]+", re.UNICODE)
+    #: What follows a result's title in a list line: ``(id: ..., url: ...)``.
+    NOISE: ClassVar[re.Pattern[str]] = re.compile(r"\([^)]*\)")
+
+    @classmethod
+    def pick(cls, text: str, query: str, room: int, tokens: Tokens | None = None) -> list[str]:
+        """The addresses to read: the page that was named or best fits the request.
+
+        The first result is only the app's own ranking, so it is never picked for being first. A
+        page is chosen when it is the only result, when exactly one carries the whole title the
+        user gave, or when exactly one shares the most words with what the user wrote (a request
+        about "the data room" and a page called "Data Room Index"). If the results are tied at the
+        top, or share nothing, and there are at most ``room`` of them, all are read and the model
+        chooses with the pages in front of it; with more, none is, and the model sees the list.
+        """
+        described = cls._described(text)
+        addresses = list(dict.fromkeys(address for address, _ in described))
+        if len(addresses) == 1:
+            return addresses
+        wanted = cls._fold(query)
+        matching = list(
+            dict.fromkeys(
+                address
+                for address, line in described
+                if wanted.strip() and wanted in cls._fold(line)
+            )
+        )
+        if len(matching) == 1:
+            return matching
+        words = set((tokens or Tokens(5)).of(query))
+        shared = {
+            address: len(words & set((tokens or Tokens(5)).of(line))) for address, line in described
+        }
+        best = max(shared.values(), default=0)
+        top = [address for address in addresses if best and shared[address] == best]
+        if len(top) == 1:
+            return top
+        pool = top or addresses
+        return pool if len(pool) <= room else []
+
+    @classmethod
+    def _described(cls, text: str) -> list[tuple[str, str]]:
+        """Each address in the results with the words that describe it: its title, not its ids."""
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if data is not None:
+            found = []
+            for item in cls._objects(data):
+                address = cls.ADDRESS.search(json.dumps(item, ensure_ascii=False))
+                title = " ".join(
+                    value
+                    for value in item.values()
+                    if isinstance(value, str) and not cls.ADDRESS.search(value)
+                )
+                if address:
+                    found.append((address.group(0).rstrip("."), title))
+            return found
+        return [
+            (address.rstrip("."), cls.NOISE.sub(" ", cls.ADDRESS.sub(" ", line)))
+            for line in text.splitlines()
+            for address in cls.ADDRESS.findall(line)[:1]
+        ]
+
+    @classmethod
+    def _objects(cls, data: Any) -> list[dict[str, Any]]:
+        """The innermost objects that carry an address."""
+        if isinstance(data, list):
+            return [found for item in data for found in cls._objects(item)]
+        if isinstance(data, dict):
+            inner = [found for value in data.values() for found in cls._objects(value)]
+            if inner:
+                return inner
+            return [data] if cls.ADDRESS.search(json.dumps(data, ensure_ascii=False)) else []
+        return []
+
+    @classmethod
+    def _fold(cls, text: str) -> str:
+        decomposed = unicodedata.normalize("NFKD", text.lower())
+        plain = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+        return f" {cls.NOT_WORD.sub(' ', plain).strip()} "
+
+
 class AppRouter(AgentMiddleware):
     """Searches an app itself first when the message names that app and the app can search.
 
@@ -192,14 +288,19 @@ class AppRouter(AgentMiddleware):
         self._own = re.compile(settings.own_content, re.IGNORECASE)
         self._title = re.compile(settings.title_after, re.IGNORECASE)
         self._generic = frozenset(settings.app_generic_words)
+        self._candidates = settings.app_read_candidates
         self._fetches = fetches or {}
         self._open_page = open_page or (lambda: None)
         self._searches = searches
         self._words: dict[str, str] = {}
+        shared: set[str] = set()
         for app in searches:
             for word in [app, *app.split("-")]:
-                if len(word) >= self.MIN_WORD and word.lower() not in self._generic:
-                    self._words.setdefault(word.lower(), app)
+                known = len(word) >= self.MIN_WORD and word.lower() not in self._generic
+                if known and self._words.setdefault(word.lower(), app) != app:
+                    shared.add(word.lower())  # two apps answer to it: it names neither
+        for word in shared:
+            del self._words[word]
 
     CONTEXT_LINE: ClassVar[re.Pattern[str]] = re.compile(r"^(?:App|Window|Address): (.+)$", re.M)
 
@@ -218,18 +319,19 @@ class AppRouter(AgentMiddleware):
             context: The screen context block that came with it, if any.
         """
         lowered = text.lower()
-        chosen = None
-        for word, app in self._words.items():
-            if self._on_screen(word, context):
-                continue
-            if re.search(rf"\b{re.escape(word)}\b", lowered):
-                chosen = app
-                break
+        named = {
+            app
+            for word, app in self._words.items()
+            if not self._on_screen(word, context) and re.search(rf"\b{re.escape(word)}\b", lowered)
+        }
+        if len(named) > 1:
+            return None  # the message names several apps: which one is for the model to say
+        chosen = next(iter(named), None)
         own = self._searches and not self._on_screen_any(context) and self._own.search(text)
-        if chosen is None and own:
-            # "my meeting notes", "the data room": the user's own content lives in a connected app
-            # even when the message does not name it. A small model otherwise reaches for the web
-            # or its memory.
+        if chosen is None and own and len(self._searches) == 1:
+            # "my meeting notes", "the data room": the user's own content lives in the connected
+            # app even when the message does not name it. With several apps nothing says which
+            # holds it, and none is picked for the user.
             chosen = next(iter(self._searches))
         if chosen is None:
             return None
@@ -244,25 +346,24 @@ class AppRouter(AgentMiddleware):
 
     ADDRESS: ClassVar[re.Pattern[str]] = re.compile(r"https?://[^\s)\]>,\"']+")
 
-    def _read_the_top_result(self, message: Any) -> AIMessage | None:
-        """After the search made here, read the page it found first.
+    def _read_the_page_that_was_named(self, message: Any, query: str) -> AIMessage | None:
+        """After the search made here, read the page it found, if the results settle which.
 
         The model then starts from the page and not from a list of titles (it answered "your data
-        room has these two pages").
+        room has these two pages"). If the results leave it open, the model gets the list.
         """
         app = next((a for a, (tool, _) in self._searches.items() if tool == message.name), None)
         if app is None or app not in self._fetches:
             return None
-        found = self.ADDRESS.search(str(message.text))
-        if found is None:
+        addresses = SearchHits.pick(str(message.text), query, self._candidates)
+        if not addresses:
             return None
         tool, argument = self._fetches[app]
-        call = {
-            "name": tool,
-            "args": {argument: found.group(0).rstrip(".")},
-            "id": f"{self.ROUTED}{uuid.uuid4().hex}",
-        }
-        return AIMessage(content="", tool_calls=[call])
+        calls = [
+            {"name": tool, "args": {argument: address}, "id": f"{self.ROUTED}{uuid.uuid4().hex}"}
+            for address in addresses
+        ]
+        return AIMessage(content="", tool_calls=calls)
 
     def _on_screen_any(self, context: str) -> bool:
         """Whether the screen context shows a page of one of the connected apps."""
@@ -276,11 +377,12 @@ class AppRouter(AgentMiddleware):
         """Make the search for the user's message if it names an app, else carry on."""
         last = request.messages[-1] if request.messages else None
         if last is not None and last.type == "tool" and self.ROUTED in str(last.tool_call_id):
-            read = self._read_the_top_result(last)
+            asked = request.messages[-2] if len(request.messages) > 1 else None
+            args = (getattr(asked, "tool_calls", None) or [{}])[0].get("args", {})
+            query = str(next(iter(args.values()), "")) if isinstance(args, dict) else ""
+            read = self._read_the_page_that_was_named(last, query)
             if read is not None:
-                logger.info(
-                    "the top result of the search is read with %s", read.tool_calls[0]["name"]
-                )
+                logger.info("the page the user named is read with %s", read.tool_calls[0]["name"])
                 return read
         if last is not None and last.type == "human":
             page = self._open_page()

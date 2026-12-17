@@ -11,11 +11,14 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from langchain_core.tools import BaseTool
 from mcp.types import Tool
 
-from sia.config import ExecutionSettings, McpSettings
+from sia.config import DiscoverySettings, ExecutionSettings, McpSettings
 from sia.execution.types import Origin, Status
 from sia.mcp.catalog import McpCatalog
 from sia.mcp.config import McpServerConfig
+from sia.mcp.discovery import FindTools, UseTool
 from sia.mcp.hub import McpHub, ServerStatus
+from sia.mcp.index import ToolEntry, ToolIndex
+from sia.mcp.reads import ReadRule
 from sia.prompts import Prompts
 
 if TYPE_CHECKING:
@@ -157,19 +160,21 @@ class McpTools:
         prompts: Prompts,
         executor: Executor | None = None,
         turn: Callable[[], tuple[str, bool]] | None = None,
+        discovery: DiscoverySettings | None = None,
     ) -> list[BaseTool]:
         """The tools to give the model; the status records why each of the others is not given.
 
-        Every tool the user ticked (``tools`` in ``mcp.json``) is given. An app with no ticks gets
-        the tools marked read-only, or all of them if it is configured with ``allow_actions``.
-        Nothing asks the user before a tool changes something, so those are never given unless
-        the user chose them. Together the tools may take ``max_prompt_chars`` of prompt: a local
-        model reads the prompt at about 250 tokens a second, so what does not fit is left out,
-        and the status says so.
+        Every tool the user allowed (ticked in ``mcp.json``; an app with no ticks gets its
+        read-only tools, or all of them with ``allow_actions``) is *reachable*. The ones in the
+        model's list are the user's own ticks first, in the order the user gave, then the rest
+        smallest first, until ``max_prompt_chars`` is used: a local model reads the prompt at about
+        250 tokens a second. What does not fit stays reachable through ``find_tools`` and
+        ``use_tool`` (two fixed tools, so the start of the prompt never changes), ranked against
+        what the user asked for instead of by where the app happened to list it.
         """
-        chosen: list[BaseTool] = []
-        spent = 0
+        discovery = discovery or DiscoverySettings()
         statuses = {status.name: status for status in hub.status()}
+        allowed: list[tuple[McpServerConfig, Tool, McpTool]] = []
         for server in servers:
             status = statuses.get(server.name)
             if status is None or not status.connected:
@@ -180,19 +185,83 @@ class McpTools:
                 continue  # only tasks use it: no tool of it is prompt text for the chat
             for remote in hub.tools(server.name):
                 reason = cls._why_not(server, remote)
-                tool = cls._tool(hub, server.name, remote, settings, prompts, executor, turn)
-                if reason is None and spent + tool.size > settings.max_prompt_chars:
-                    reason = (
-                        f"left out: it needs {tool.size} characters of prompt and only "
-                        f"{max(settings.max_prompt_chars - spent, 0)} are left"
-                    )
                 if reason is not None:
                     status.hidden.append((remote.name, reason))
                     continue
-                spent += tool.size
-                chosen.append(tool)
-                status.offered.append(remote.name)
+                tool = cls._tool(hub, server.name, remote, settings, prompts, executor, turn)
+                allowed.append((server, remote, tool))
+        chosen: list[BaseTool] = []
+        spent = 0
+        for server, remote, tool in cls._by_priority(allowed):
+            status = statuses[server.name]
+            if spent + tool.size > settings.max_prompt_chars:
+                left = max(settings.max_prompt_chars - spent, 0)
+                status.hidden.append(
+                    (
+                        remote.name,
+                        f"needs {tool.size} characters of prompt and only {left} are left; "
+                        "the model reaches it with find_tools",
+                    )
+                )
+                continue
+            spent += tool.size
+            chosen.append(tool)
+            status.offered.append(remote.name)
+        if len(chosen) < len(allowed):
+            index = ToolIndex(
+                [cls._entry(server, remote, settings) for server, remote, _ in allowed], discovery
+            )
+            chosen += cls._discovery_tools(index, hub, settings, discovery, prompts, executor, turn)
         return chosen
+
+    @classmethod
+    def _by_priority(
+        cls, allowed: list[tuple[McpServerConfig, Tool, McpTool]]
+    ) -> list[tuple[McpServerConfig, Tool, McpTool]]:
+        """The user's ticks first, in their order; then the others, smallest first."""
+
+        def rank(item: tuple[McpServerConfig, Tool, McpTool]) -> tuple[int, int, int]:
+            server, remote, tool = item
+            if server.tools is not None and remote.name in server.tools:
+                return (0, server.tools.index(remote.name), 0)
+            return (1, tool.size, 0)
+
+        return sorted(allowed, key=rank)
+
+    @staticmethod
+    def _entry(server: McpServerConfig, remote: Tool, settings: McpSettings) -> ToolEntry:
+        """A tool for the index, with its complete schema."""
+        hint = settings.tool_hints.get(remote.name)
+        return ToolEntry(
+            server.name,
+            remote.name,
+            (hint or remote.description or remote.name).strip(),
+            remote.input_schema if isinstance(remote.input_schema, dict) else {},
+            ReadRule.reads(server, remote),
+        )
+
+    @classmethod
+    def _discovery_tools(
+        cls,
+        index: ToolIndex,
+        hub: McpHub,
+        settings: McpSettings,
+        discovery: DiscoverySettings,
+        prompts: Prompts,
+        executor: Executor | None,
+        turn: Callable[[], tuple[str, bool]] | None,
+    ) -> list[BaseTool]:
+        def run(entry: ToolEntry, arguments: dict[str, Any]) -> str:
+            remote = next((t for t in hub.tools(entry.app) if t.name == entry.name), None)
+            if remote is None:
+                return prompts.use_tool_unknown.format(name=entry.key)
+            tool = cls._tool(hub, entry.app, remote, settings, prompts, executor, turn)
+            return str(tool._run(**arguments))  # pylint: disable=protected-access
+
+        return [
+            FindTools(lambda: index, discovery, prompts),
+            UseTool(lambda: index, run, prompts),
+        ]
 
     @classmethod
     def listing(
@@ -242,6 +311,11 @@ class McpTools:
         if server.tools is not None:
             return "not ticked in Settings"
         return "may change things: tick it in Settings to allow it"
+
+    @classmethod
+    def model_name(cls, server: str, tool: str) -> str:
+        """The name the model knows an app's tool by."""
+        return cls._name(server, tool)
 
     @classmethod
     def _name(cls, server: str, tool: str) -> str:

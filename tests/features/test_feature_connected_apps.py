@@ -89,10 +89,15 @@ def test_an_app_the_user_typed_in_asks_before_its_tool_runs_and_the_yes_is_used_
     assert answered.status_code in (200, 204), answered.text
     assert waiting(sia) == []
 
-    sia.model.rounds = [[{**ADD, "id": "c2"}]]
-    second = sia.ask("what is 2 + 3 with the demo app?")
-    assert any(text.endswith("5") for text in tool_texts(sia)), tool_texts(sia)
+    # Sia makes the approved call itself on the next message: the model is not trusted to repeat it.
+    sia.model.rounds = []
+    second = sia.ask("yes, go ahead")
+    seen = sia.model.seen_messages[-1]
+    results = [m for m in seen if m.type == "tool" and m.tool_call_id.startswith("approved-")]
+    assert results and results[-1].text.endswith("5"), [m.text for m in seen]
+    assert any(m.type == "ai" and m.tool_calls for m in seen)  # shown as the call it was
     assert "Not done" not in second.text
+    assert waiting(sia) == []
 
     # The yes was spent: the same action again asks again (no replay).
     sia.model.rounds = [[{**ADD, "id": "c3"}]]

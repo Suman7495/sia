@@ -24,6 +24,7 @@ from mcp.types import CONNECTION_CLOSED, PaginatedRequestParams, Tool
 from sia.config import McpSettings
 from sia.mcp.config import McpServerConfig
 from sia.mcp.oauth import NeedsSignIn, RemoteSignInProvider, TokenFile, explain
+from sia.mcp.reads import ReadRule
 
 logger = logging.getLogger(__name__)
 
@@ -131,15 +132,6 @@ class McpHub:
     KEEPALIVE_SECONDS: ClassVar[float] = 120.0
     #: Most pages of tools followed when an app lists its tools (Notion has dozens).
     MAX_TOOL_PAGES: ClassVar[int] = 20
-    READS: ClassVar[re.Pattern[str]] = re.compile(
-        r"(?:^|[-_])(?:list|get|read|search|fetch|find|query|download|view|show)(?:[-_]|$)",
-        re.IGNORECASE,
-    )
-    CHANGES: ClassVar[re.Pattern[str]] = re.compile(
-        r"(?:create|update|delete|send|move|post|write|insert|reply|forward|patch|remove|add|"
-        r"archive|trash|restore|duplicate|upload|complete|cancel|accept|decline)",
-        re.IGNORECASE,
-    )
 
     def __init__(
         self,
@@ -586,14 +578,10 @@ class McpHub:
         return f"{server} needs you to sign in again: open Apps and press Sign in."
 
     def _reads(self, server: str, tool: str) -> bool:
-        """Whether a tool only reads: so a repeat can do no harm."""
-        for remote in self._remote.get(server, []):
-            if remote.name == tool:
-                hints = remote.annotations
-                if hints is not None and hints.read_only_hint:
-                    return True
-                break
-        return bool(self.READS.search(tool)) and not self.CHANGES.search(tool)
+        """Whether a tool only reads, so that sending it again can do no harm (``ReadRule``)."""
+        config = next((s for s in self._servers if s.name == server), None)
+        remote = next((t for t in self._remote.get(server, []) if t.name == tool), None)
+        return config is not None and remote is not None and ReadRule.reads(config, remote)
 
     @classmethod
     def _kind(cls, error: BaseException) -> str:

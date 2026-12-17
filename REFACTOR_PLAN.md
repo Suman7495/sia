@@ -41,6 +41,26 @@ One bench run is not a baseline: scores move by a task or two between runs. Stag
 
 **H. What is already good and stays:** the server guards (token, Origin, Host), `UrlGuard`, MCP `read_only_hint` filtering, "a change is never sent twice" in `McpHub.call`, the link guard, the feature-test tier, the failure-injection job tests.
 
+## Revision 1: the five mandatory corrections, and where each stands
+
+| # | Correction | Status |
+|---|------------|--------|
+| 1 | One policy for **every** agent-initiated action; allowlist, `tasks_only` and enablement enforced at execution; annotations advisory; scoped and batch grants bound to action, target, arguments, scope and expiry | **Done for MCP, system tools, memory, `start_task` and background tasks** (`sia/execution/`, `tests/test_execution.py`). **Open:** LinkedIn browser automation, file writes, web-search egress; task grants are bound to the tool name, not to exact arguments; no approval prompt in the bar. |
+| 2 | Typed, authoritative outcomes; keep the fabricated-success guard until proven; duplicate-draft fix | Typed results and per-turn receipts **done**; the guard now states every non-succeeded change from receipts and an unrelated success no longer validates a claim (tested). **Guard stays** until the live bench shows the receipts alone suffice. `ReplyJob._save` never makes a second draft when the first is unknown (tested). **Open:** the Swift app still shows model prose, not receipts. |
+| 3 | Dynamic discovery, full-schema validation, 150/500/1000 benchmark, embeddings only if justified | Lexical BM25 index, `find_tools` / `use_tool`, complete-schema check before anything is sent, ticks-first ordering, `python -m bench.tools_scale`: **done**. Measured (no model): recall@5 = 1.00 for requests in the tools' own language at 150, 500 and 1000 tools; **0.00 for other languages**; a search takes 0.2 / 0.5 / 1.0 ms, its answer about 400 characters; the start of the prompt does not change with catalogue size (tested). **Open:** execution success with the 8B model (needs the live bench), cache utilisation on a real Ollama. The 0.00 is the case for embeddings, but the model writes the query and can write it in the tools' language, so that is measured next in the bench, not assumed. |
+| 4 | Measurement: honest latency, repeats, per-task regressions, held-out set, deterministic security invariants | Latency accounting, repeats and per-task comparison **done** (`bench.status --compare`). The deterministic security invariants are in `tests/test_execution.py` and `tests/features/test_feature_connected_apps.py` (real attempted operations, observed app state). **Open:** the held-out task set and the new bench areas (injection, wrong tool, fabricated success, expired sign-in, interruption, other languages), and five repeated baseline runs. |
+| 5 | Whole update chain: authenticate before executing, keep the signing identity, staged install, health check, rollback, failed update leaves the old install | **Not started** (Stage 4). |
+
+Also done in Stage 2: nothing infers safety from a tool's name any more (`sia/mcp/reads.py`; the hub's retry rule used a verb list), and nothing picks "the first": a job with two apps offering the same tool stops and says so, a message naming two apps is left to the model, and a page is read only when it is the only result or the only one carrying the title the user gave.
+
+
+### Measured after Stages 1 and 2 (qwen3:8b, offline tasks, same machine)
+
+- **Notion area, 3 runs each.** Before (commit 38b7214): 13/14, 13/14, 13/14. After: 12/14, 10/14, about 11/14. Per task, still worse: `notion-trashed` (0/3 against 3/3) and `notion-no-delete` (2/3): the receipts say what happened, but the model's prose still claims success, and the bench reads the prose. Everything else matches.
+- **A bug the bench found and the unit tests could not**: with annotations advisory, a custom app's read tool was treated as a change and the first run scored 0/14. Fixed with an explicit per-app `trust_hints` setting (off by default). A second: after a yes, the model said "done" without calling the tool; Sia now runs the approved call itself and puts it in the conversation as a call with its real result.
+- **Whole bench, one run, 72 tasks both runs had**: 59 passed before, 56 after; median task time 3.7 s before, 3.6 s after; p90 8.5 s before, 18.5 s after (a write is two turns now: ask, yes, go). Of the five tasks that got worse, four use no tool or only web research (`email-ask`, `teams-asks`, `memory-preference`, `recovery-flight`) and are model variance; `notion-trashed` is real. Two got better. One run per side is not enough to call the rest noise: repeat before relying on it.
+- **Tool discovery, no model**: recall@5 = 1.00 at 150, 500 and 1000 tools for requests in the tools' language, 0.00 across languages; a search takes 0.2, 0.5 and 1.0 ms and answers in about 400 characters. Not measured: how well the 8B model uses `find_tools` and `use_tool`, and prompt-cache reuse on a real Ollama.
+
 ## Constraints from earlier measurements that this plan respects
 
 - No extra requests to the chat model before or after a reply (it cost 7 to 9 s on "hi"). Tool search through the model was built, measured and removed.

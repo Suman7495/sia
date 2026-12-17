@@ -21,6 +21,7 @@ from sia.execution.policy import Decision, Policy, Verdict
 from sia.execution.types import ActionRequest, ActionResult, Kind, Origin, Status
 from sia.mcp.hub import McpAuthExpired, McpHub, McpOutcomeUnknown
 from sia.mcp.text import ErrorText, ResultText
+from sia.mcp.validate import ArgumentCheck
 from sia.prompts import Prompts
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,7 @@ class Executor:
         self._turn: list[ActionResult] = []
         self._lock = threading.Lock()
         self._asked: dict[tuple[str, str], int] = {}
+        self._approved: dict[str, list[tuple[float, ActionRequest]]] = {}
 
     @classmethod
     def standalone(
@@ -135,7 +137,12 @@ class Executor:
             result = hub.call(server, tool, request.arguments)
             return ResultText.of(result), result
 
-        return self._run(request, invoke, cancelled, mcp=True)
+        def check() -> str:
+            hub = self._hub()
+            schema = hub.tool_schema(server, tool) if hub else {}
+            return " ".join(ArgumentCheck.problems(schema, request.arguments))
+
+        return self._run(request, invoke, cancelled, mcp=True, check=check)
 
     def run(
         self,
@@ -152,8 +159,18 @@ class Executor:
         invoke: Callable[[], tuple[str, Any]],
         cancelled: Callable[[], bool],
         mcp: bool,
+        check: Callable[[], str] | None = None,
     ) -> ActionResult:
         decision = self.policy.decide(request)
+        if check is not None and decision.verdict is not Verdict.DENY:
+            # Wrong arguments are a known failure that sent nothing: do not ask the user to
+            # approve them, and do not run them.
+            problems = check()
+            if problems:
+                detail = self._prompts.arguments_invalid.format(
+                    name=request.target, problems=problems
+                )
+                return self._note(ActionResult(request, Status.FAILED, detail=detail))
         if decision.verdict is not Verdict.ALLOW:
             return self._note(self._not_allowed(request, decision))
         if cancelled():
@@ -253,8 +270,28 @@ class Executor:
             self._asked[key] = item.id
         return item.id
 
+    def run_approved(self, scope: str) -> list[ActionResult]:
+        """Run, now, what the user said yes to in ``scope`` and has not been done yet.
+
+        A small model does not reliably call a tool again after "yes": it says it did it. The
+        question held the exact tool and arguments, so Sia makes that one call itself, through
+        the same policy as any other, and the receipt tells what came of it. What waited longer
+        than the approval lasts is dropped.
+        """
+        with self._lock:
+            waiting = self._approved.pop(scope, [])
+        fresh = [
+            request
+            for at, request in waiting
+            if time.monotonic() - at <= self._settings.once_seconds
+        ]
+        return [self.call(request) for request in fresh]
+
     def _grant(self, request: ActionRequest, answered: Approval) -> None:
         """The user said yes: allow exactly this once, or this tool for a while."""
+        if request.kind in (Kind.CHANGE, Kind.SEND) and Policy.SEPARATOR in request.target:
+            with self._lock:  # an app's tool: it can be run here, from what was asked
+                self._approved.setdefault(request.scope, []).append((time.monotonic(), request))
         if answered.choice == 1:
             self.policy.grants.allow_target(
                 request.scope,

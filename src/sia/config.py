@@ -418,6 +418,9 @@ class ResearchSettings:
         greeting: Pattern for opening words that are not part of a question ("hey", "ok so").
         contractions: Spellings without an apostrophe and the word they stand for ("whats").
         app_generic_words: Words of an app's name that do not tell it apart ("microsoft").
+        app_read_candidates: When an app's search finds several pages and none is the one the user
+            named, this many or fewer are all read so the model chooses with them in front of it;
+            with more, none is, and the model is shown the list.
         own_content: Pattern for a request about the user's own notes and documents.
         title_after: Pattern for a title named in a request ("called Trip").
     """
@@ -434,6 +437,7 @@ class ResearchSettings:
         }
     )
     app_generic_words: tuple[str, ...] = ("app", "apps", "files", "microsoft", "work")
+    app_read_candidates: int = 2
     own_content: str = (
         "\\b(?:my|our)\\b.{0,40}\\b(?:notes?|pages?|docs?|documents?|wiki|"
         "workspace|roadmap|projects?|meeting notes|data ?room|notion)\\b|"
@@ -1002,6 +1006,31 @@ class ExecutionSettings:
     describe_chars: int = 400
     task_seconds: float = 7200.0
     task_uses: int = 200
+
+
+@dataclass(frozen=True)
+class DiscoverySettings:
+    """How the model finds a tool that is not in its prompt (``find_tools``, ``use_tool``).
+
+    Attributes:
+        top: Most tools one search returns.
+        result_chars: Most characters of one search's answer (a tool's name, what it does and the
+            arguments it needs). A local model reads the answer at the prompt's speed.
+        name_weight: How much more a word of the tool's name counts than one of its description.
+        arguments_weight: The same for the names of its arguments.
+        stem: Longer words are also indexed by their first letters, so "meetings" finds "meeting"
+            in any language that inflects at the end. Zero turns it off.
+        k1: How quickly repeating a word stops adding to the score (BM25).
+        b: How much a long description is held against the tool (BM25).
+    """
+
+    top: int = 5
+    result_chars: int = 1600
+    name_weight: int = 3
+    arguments_weight: int = 1
+    stem: int = 5
+    k1: float = 1.4
+    b: float = 0.6
 
 
 @dataclass(frozen=True)
@@ -1727,6 +1756,8 @@ class SiaConfig:
         memory: What Sia remembers between conversations.
         screen: What the user was looking at, sent by the Mac app.
         mcp: Connections to other apps through the Model Context Protocol.
+        execution: How long an approval lasts and how far it reaches.
+        discovery: How the model finds a tool that is not in its list.
         write: Writing into the user's text fields in other apps.
         jobs: Tasks that run in the background: company lists, data rooms, follow-ups, meetings.
         waiting_seconds: How long the reply may be silent before the user is told what is going
@@ -1750,6 +1781,7 @@ class SiaConfig:
     screen: ScreenSettings = field(default_factory=ScreenSettings)
     mcp: McpSettings = field(default_factory=McpSettings)
     execution: ExecutionSettings = field(default_factory=ExecutionSettings)
+    discovery: DiscoverySettings = field(default_factory=DiscoverySettings)
     write: WriteSettings = field(default_factory=WriteSettings)
     jobs: JobSettings = field(default_factory=JobSettings)
     waiting_seconds: tuple[float, ...] = (2.0, 10.0, 30.0)

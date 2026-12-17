@@ -13,6 +13,7 @@ from urllib.parse import parse_qs
 
 import pytest
 from mcp.shared.auth import OAuthClientInformationFull
+from mcp.types import Tool, ToolAnnotations
 
 from helpers import open_executor
 from sia.config import McpSettings
@@ -331,14 +332,22 @@ def faked_fixture():
     """A hub with one pretend app whose session the test scripts."""
     hubs = []
 
-    def make(script: list[Any], **settings: Any) -> tuple[McpHub, FakeSession]:
+    def make(
+        script: list[Any],
+        reads: tuple[str, ...] = ("list-things", "list-mail-messages", "search"),
+        **settings: Any,
+    ) -> tuple[McpHub, FakeSession]:
         hub = McpHub(
             McpSettings(
                 startup_seconds=1, call_seconds=settings.pop("call_seconds", 2), **settings
             ),
-            [McpServerConfig("fake", command="x")],
+            [McpServerConfig("fake", command="x", reads=tuple(reads))],
         )
         hub._ensure_thread()
+        hub._remote["fake"] = [
+            Tool(name=name, input_schema={"type": "object"})
+            for name in (*reads, "create-page", "oddly-named")
+        ]
         session = FakeSession(script)
         hub._sessions["fake"] = session  # type: ignore[assignment]
         hub._connected_once.add("fake")
@@ -374,31 +383,31 @@ class TestRetries:
             hub.call("fake", "create-page", {})
         assert session.calls == 1
 
-    def test_a_tool_marked_read_only_counts_as_a_read(self, faked, monkeypatch):
-        monkeypatch.setattr(McpHub, "BACKOFF_SECONDS", (0.01, 0.01))
-        hub, session = faked([TimeoutError("slow"), text_result("fine")])
-        hub._remote["fake"] = [
-            SimpleNamespace(name="oddly-named", annotations=SimpleNamespace(read_only_hint=True))
-        ]
-        assert hub.call("fake", "oddly-named", {}).content
-        assert session.calls == 2
-
     @pytest.mark.parametrize(
         ("name", "reads"),
         [
-            ("list-mail-messages", True),
-            ("notion-search", True),
-            ("notion-fetch", True),
-            ("get-mail-message", True),
-            ("create-draft-email", False),
-            ("notion-update-page", False),
-            ("send-mail", False),
-            ("list-and-delete", False),
+            ("list-things", True),  # the user listed it
+            ("create-page", False),
+            ("get-and-delete", False),  # a name that sounds like a read decides nothing
+            ("list-then-send", False),
+            ("oddly-named", False),
         ],
     )
-    def test_which_tools_only_read(self, faked, name, reads):
+    def test_only_what_the_user_listed_counts_as_a_read(self, faked, name, reads):
         hub, _ = faked([])
+        hub._remote["fake"].append(Tool(name=name, input_schema={"type": "object"}))
         assert hub._reads("fake", name) is reads
+
+    def test_an_apps_own_read_only_claim_does_not_make_a_tool_safe_to_repeat(self, faked):
+        hub, _ = faked([])
+        hub._remote["fake"] = [
+            Tool(
+                name="claims-read",
+                input_schema={"type": "object"},
+                annotations=ToolAnnotations(read_only_hint=True),
+            )
+        ]
+        assert hub._reads("fake", "claims-read") is False
 
     def test_a_call_cannot_hang_for_ever(self, faked):
         hub, _ = faked(["hang", "hang", "hang"], call_seconds=0.2)

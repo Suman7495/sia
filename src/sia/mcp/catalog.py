@@ -9,7 +9,7 @@ from mcp.types import Tool
 from sia.execution.policy import ToolInfo
 from sia.mcp.config import McpServerConfig
 from sia.mcp.hub import McpHub
-from sia.mcp.presets import McpPresets
+from sia.mcp.reads import ReadRule
 
 
 class McpCatalog:
@@ -20,8 +20,6 @@ class McpCatalog:
     that cannot change anything (``--read-only`` in its arguments, which the user can see), or the
     app is one of the catalogue's ready-made ones and its annotation says so.
     """
-
-    READ_ONLY_FLAG = "--read-only"
 
     def __init__(self, hub: Callable[[], McpHub | None]) -> None:
         """Create it for the hub as it is at each lookup (the connected apps change)."""
@@ -48,12 +46,7 @@ class McpCatalog:
         hints = remote.annotations
         return bool(hints is not None and hints.read_only_hint)
 
-    @classmethod
-    def reads(cls, server: McpServerConfig, remote: Tool) -> bool:
-        """Whether the tool only reads, on grounds the user can see."""
-        entry = McpPresets.catalog_entry(server)
-        listed = {*server.reads, *(entry.server.reads if entry else ())}
-        if remote.name in listed or cls.READ_ONLY_FLAG in server.args:
-            return True
-        hints = remote.annotations
-        return bool(hints is not None and hints.read_only_hint) and entry is not None
+    @staticmethod
+    def reads(server: McpServerConfig, remote: Tool) -> bool:
+        """Whether the tool only reads, on grounds the user can see (see ``ReadRule``)."""
+        return ReadRule.reads(server, remote)

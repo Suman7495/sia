@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 from langchain.agents import create_agent
 from langchain.agents.middleware import SummarizationMiddleware
 from langchain_core._api import LangChainBetaWarning
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 
 from sia.agent.actions import ActionNote
@@ -47,7 +47,7 @@ from sia.agent.writer import InlineWriter, WriteRequest, WriteResult
 from sia.config import SiaConfig
 from sia.execution.executor import Executor
 from sia.execution.governed import Governed
-from sia.execution.types import Kind
+from sia.execution.types import ActionResult, Kind
 from sia.jobs import JobRunner
 from sia.mcp import McpHub, McpTool, McpTools
 from sia.memory import PersonalMemory, Task
@@ -203,11 +203,13 @@ class Sia:
                 self._config.prompts,
                 self._executor,
                 self._turn_state,
+                self._config.discovery,
             )
             if mcp
             else []
         )
         self._app_rules = bool(app_tools)
+        self._more_apps = any(tool.name == "find_tools" for tool in app_tools)
         screen_tools: list[BaseTool] = (
             [
                 ReadScreen(
@@ -331,6 +333,9 @@ class Sia:
         inbox: queue.Queue[AgentEvent | _Failure | None] = queue.Queue()
         self._activity.begin_turn()
         self._executor.begin_turn()
+        approved = self._executor.run_approved(self._turn_state()[0])
+        if approved:
+            yield Progress(self._config.prompts.running_approved)
         shown_to_model = text
         if context is not None and not context.empty and self._config.screen.enabled:
             page, page_note = "", ""
@@ -403,8 +408,12 @@ class Sia:
         if self._personal is not None:
             for fact in self._personal.capture.learn(text):
                 yield Progress(self._config.prompts.learned.format(fact=fact.text))
+        sent: list[Any] = [
+            *self._approved_calls(approved),
+            {"role": "user", "content": shown_to_model},
+        ]
         stream = self._agent.stream_events(
-            {"messages": [{"role": "user", "content": shown_to_model}]},
+            {"messages": sent},
             {**self._memory.run_config, "callbacks": [self._activity]},
             version="v3",
         )
@@ -597,6 +606,30 @@ class Sia:
             inbox.put(_Failure(error))
         finally:
             inbox.put(None)
+
+    def _approved_calls(self, approved: list[ActionResult]) -> list[BaseMessage]:
+        """What Sia ran for the user's yes, as the model's own calls with their real results.
+
+        A small model reads a result in a tool message and ignores the same words in a note, so
+        the call and its result are put in the conversation as a call and its result, before the
+        user's message, and it does not call the tool again.
+        """
+        messages: list[BaseMessage] = []
+        for result in approved:
+            server, _, tool = result.request.target.partition("/")
+            call = {
+                "name": McpTools.model_name(server, tool),
+                "args": dict(result.request.arguments),
+                "id": f"approved-{result.request.digest[:16]}",
+            }
+            text = (
+                f"{self._config.prompts.mcp_notice.format(server=server)}\n{result.evidence}"
+                if result.done
+                else self._executor.tell(result)
+            )
+            messages.append(AIMessage(content="", tool_calls=[call]))
+            messages.append(ToolMessage(content=text, tool_call_id=call["id"], name=call["name"]))
+        return messages
 
     def history(self) -> list[HistoryMessage]:
         """Return the conversation so far, as the user and assistant said it.
@@ -1056,6 +1089,7 @@ class Sia:
                 memory=self._personal is not None,
                 screen=self._config.screen.enabled,
                 apps=self._app_rules,
+                more_apps=self._more_apps,
             ),
             middleware=self._middleware(),
             checkpointer=self._memory.checkpointer,

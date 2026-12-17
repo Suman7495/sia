@@ -47,6 +47,7 @@ class BenchServer:
                             "command": sys.executable,
                             "args": [str(self.NOTION)],
                             "env": {"BENCH_NOTION_FILE": str(self.notion_file)},
+                            "trust_hints": True,  # the fake says truly what reads
                             "tools": [
                                 "notion-search",
                                 "notion-fetch",
@@ -142,12 +143,46 @@ class BenchServer:
             outcome = (
                 self._write(step)
                 if step.kind == "write"
-                else self._chat(step.prompt, step.screen, step.place)
+                else self._asking_for_a_yes(step.prompt, step.screen, step.place)
             )
         except Exception as error:
             outcome = Outcome(error=f"{error.__class__.__name__}: {error}")
         outcome.seconds = time.monotonic() - started
         return outcome
+
+    def _asking_for_a_yes(self, message: str, screen: dict[str, str], place: str) -> Outcome:
+        """A chat step as a user lives it: when Sia asks before changing something, say yes.
+
+        The user is shown the question (Tasks page), answers it, and tells Sia to go on. The two
+        turns count as one step, so the time and the tools of both are in its numbers.
+        """
+        outcome = self._chat(message, screen, place)
+        pending = self._pending()
+        if not pending or outcome.error:
+            return outcome
+        for item in pending:
+            self._client.post(
+                f"{self.base}/v1/approvals/{item['id']}",
+                json={"allow": True, "choice": 0},
+                headers=self._headers(),
+            )
+        again = self._chat("Yes, go ahead.", screen, place)
+        again.approvals = len(pending)
+        again.tools = outcome.tools + again.tools
+        again.tool_results = outcome.tool_results + again.tool_results
+        again.tool_seconds += outcome.tool_seconds
+        again.first_token = (
+            outcome.first_token if outcome.first_token is not None else again.first_token
+        )
+        return again
+
+    def _pending(self) -> list[dict[str, Any]]:
+        listing = self._client.get(self.base + "/v1/tasks", headers=self._headers()).json()
+        return [
+            item
+            for item in listing.get("approvals", [])
+            if item.get("state", "pending") == "pending"
+        ]
 
     def _chat(self, message: str, screen: dict[str, str], place: str = "") -> Outcome:
         body: dict[str, Any] = {"message": message}

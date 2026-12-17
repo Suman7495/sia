@@ -455,14 +455,34 @@ class JobContext:
     # -- the connected apps ------------------------------------------------------------------
 
     def app_with(self, tool: str) -> str | None:
-        """The name of the first connected app that offers ``tool``, or ``None``."""
+        """The one connected app that offers ``tool``, or ``None`` if no app does.
+
+        An app that needs signing in again is set aside when another app offers the tool.
+
+        Raises:
+            JobBlocked: If two or more apps offer it. Which of them holds the user's mail or
+                pages is theirs to say, so nothing picks the one that happened to connect first.
+        """
         hub = self.services.hub
         if hub is None:
             return None
-        for status in hub.status():
-            if status.connected and any(t.name == tool for t in hub.tools(status.name)):
-                return status.name
-        return None
+        offering = [
+            status
+            for status in hub.status()
+            if status.connected and any(t.name == tool for t in hub.tools(status.name))
+        ]
+        usable = [status for status in offering if not JobContext._signed_out(status)]
+        chosen = usable or offering
+        if len(chosen) > 1:
+            names = ", ".join(sorted(status.name for status in chosen))
+            raise JobBlocked(self.prompts.app_ambiguous.format(tool=tool, apps=names))
+        return chosen[0].name if chosen else None
+
+    @classmethod
+    def _signed_out(cls, status: Any) -> bool:
+        return bool(
+            getattr(status, "needs_sign_in", False) or cls.SIGNED_OUT.search(status.error or "")
+        )
 
     def require_app(self, tool: str, missing: str) -> str:
         """The connected app that offers ``tool``, signed in; or an end to the task with advice.

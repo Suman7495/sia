@@ -514,8 +514,10 @@ class TestHiStaysFast:
         app = HugeApp()
         tools = McpTools.create(app, list(app.servers), config.mcp, config.prompts)  # type: ignore[arg-type]
         assert tools  # something is given...
-        assert len(tools) < 150  # ...but not all 150: they would not fit the prompt
-        assert len(app.status()[0].hidden) == 150 - len(tools)  # and each left out is accounted for
+        listed = [tool for tool in tools if tool.name not in ("find_tools", "use_tool")]
+        assert len(listed) < 150  # ...but not all 150: they would not fit the prompt
+        assert len(app.status()[0].hidden) == 150 - len(listed)  # each left out is accounted for
+        assert {"find_tools", "use_tool"} <= {tool.name for tool in tools}  # and still reachable
         with_apps = sum(len(json.dumps(convert_to_openai_tool(tool))) for tool in tools)
         assert with_apps < self.WITH_APPS_EXTRA
 

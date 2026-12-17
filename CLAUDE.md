@@ -33,6 +33,7 @@ src/sia/
 │   ├── models.py    # ModelCatalog (known models) and ModelFactory (builds chat models)
 │   ├── routing.py   # QuestionRules, ResearchRouter: decide in code that a question needs the web
 │   ├── links.py     # TrustedLinks, LinkGuard: no link in a reply that the agent did not see
+├── execution/       # Executor, Policy, Grants, Approvals, typed ActionRequest/ActionResult: every action goes through here
 ├── jobs/            # Background tasks: JobRunner, Approvals, OutputFolder/XlsxWriter, kinds/ (leads, market, dataroom, followups, meeting)
 ├── paths.py         # DataLocation: where the token and server files live
 ├── memory/          # PersonalMemory: SQLite facts (FactStore) and conversation log (ConversationLog), FTS5 search
@@ -472,6 +473,29 @@ edit prompt said "keep the language", which contradicted it. A translation witho
 - `McpAuthExpired` (hub) / `ServerStatus.needs_sign_in` (shown in Apps as "sign-in expired") for Microsoft's "Failed to acquire token" and 401s; JSON errors (Notion's APIResponseError) become one sentence (`ErrorText.plain`).
 - `McpHub.call`: reads are retried (3 tries); a change is **never sent twice** (pinged first; "may or may not have been done" if it fails after sending); a dead app is reopened once; every call has a hard limit.
 - Not verified against the real Notion/Microsoft servers (tests use fakes and a fake OAuth endpoint).
+
+## Execution, approvals and tool discovery (`sia/execution/`, `sia/mcp/`)
+
+Every action the agent starts (an app's tool, a Mac tool, a memory change, `start_task`, a task's mail draft) is an `ActionRequest` run by the one `Executor`, which asks the `Policy` and returns a typed `ActionResult`
+(`SUCCEEDED`, `FAILED`, `BLOCKED`, `CANCELLED`, `PARTIAL`, `UNKNOWN`, with evidence). **The model's words are never the record of what happened; the receipts are** (`Executor.receipts`, per turn).
+- **Deny by default.** A tool must exist, be ticked in Settings (or read-only / `allow_actions`), and not be `tasks_only` for chat. A read runs; a change needs an approval; memory writes are refused after untrusted text; opening
+  something after untrusted text asks. A tool's own "read-only" label is **advisory** (`mcp/reads.py`, `ReadRule`): it counts only for a catalogue app, for an app the user marked `trust_hints`, for `--read-only` apps, or for tools
+  listed in `reads`. **No code infers safety from a tool's name** (the hub's old verb list is gone; a read is retried, a change never is).
+- **Approvals** (`Approvals.request`, `POST /v1/approvals/{id}`): bound to the exact tool, arguments (sha256 `digest`), conversation and expiry; single use; a "for N minutes" answer covers one tool, within `scoped_uses`. Nothing but the
+  user's answer creates a grant. In chat the call returns BLOCKED with a pending question; **after a yes, `Executor.run_approved` makes that one call itself on the next message** (the 8B model said "done" without calling the tool again; the
+  result goes to the model as a `[Done just now...]` note, left out of the history). Tasks ask through `ctx.approve(..., allows=...)`.
+- **Unknown is not failed.** `McpOutcomeUnknown` (a change sent and the answer lost, or a change that timed out) is `UNKNOWN`; nothing may be made again to replace it (`ReplyJob._save` never creates a second draft).
+- **The fabricated-success guard stays** (`Sia._unconfirmed_change`): every non-succeeded change is stated from its receipt ("Not done: ..."), an unrelated tool that worked proves nothing. It appends to the reply (the prose is already streamed),
+  so a reply can still read "I've added..." followed by the correction; the app should show receipts, not prose (not built yet).
+- **Arguments are checked against the tool's complete schema** (`mcp/validate.py`, jsonschema) before anything is asked or sent; the model only sees a compact schema. A broken schema from an app does not block the call.
+- **Tool discovery** (`mcp/index.py` BM25 `ToolIndex`, `mcp/discovery.py` `find_tools` + `use_tool`): the model's list is the user's ticks first, then the smallest, within `max_prompt_chars`; every other allowed tool is reached with two
+  fixed tools (so the start of the prompt, and Ollama's cache of it, never changes). Added only when something did not fit. `use_tool` takes an exact `app/tool` name; a bare name two apps share is never guessed. Measured by
+  `python -m bench.tools_scale` (no model): recall@5 1.00 at 150, 500 and 1000 tools for requests in the tools' language, **0.00 across languages** (the model writes the query; whether it translates is for the live bench).
+- **Nothing is picked because it came first**: a job with two apps offering a tool stops and says so (`JobContext.app_with`); a message naming two apps, or sharing a word between apps, is left to the model (`AppRouter`); a search
+  result is read only when it is the only one or the only one carrying the user's title, else up to `app_read_candidates` are all read (`SearchHits.pick`).
+- **Found by the bench, not the unit tests**: with annotations advisory, a custom app's `notion-search` was treated as a change and every read asked for approval (0/14 on the notion area). The bench's fake app now sets `trust_hints`.
+  Tests pass with fakes that agree with the code; run `python -m bench --area notion` after touching the policy.
+- Not done yet: LinkedIn automation, file writes and search egress through the executor; typed outcomes and an approval prompt in the Swift app; task grants bound to arguments (they are bound to the tool).
 
 ## Typed events
 

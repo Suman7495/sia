@@ -267,6 +267,21 @@ class TestAlwaysOnContext:
         list(agent.run("another", ScreenContext("Safari", "t", "", "A different selection.")))
         assert "A different selection." in human_texts(model.seen_messages[-1])[-1]
 
+    def test_the_selection_is_called_unchanged_from_the_second_message_when_the_chat_is_logged(
+        self, tmp_path
+    ):
+        """The server logs the chat, so the conversation has no id until its first message is
+        logged: that first id is not a new conversation, and must not make the selection repeat."""
+        from helpers import personal_memory
+        from sia.agent.memory import ConversationMemory
+
+        log = personal_memory(tmp_path).log
+        agent, model = agent_with_fake_model("one", "two", memory=ConversationMemory(log=log))
+        list(agent.run("translate this", PAGE))
+        list(agent.run("and shorter", PAGE))
+        second = human_texts(model.seen_messages[-1])
+        assert "Browsers block it." not in second[1] and ScreenBlock.UNCHANGED in second[1]
+
     def test_the_window_alone_does_not_stop_remembering_but_new_text_does(self):
         agent, _ = agent_with_fake_model("a", "b")
         list(agent.run("hi", ScreenContext("Notes", "Plans")))

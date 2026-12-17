@@ -8,7 +8,7 @@ import SiaCore
 /// every other shortcut keeps working. macOS only allows it once the user has granted the
 /// app **Input Monitoring**, so until then the monitor asks once and then checks every couple
 /// of seconds, and starts as soon as permission appears.
-final class HotkeyMonitor {
+final class HotkeyMonitor: KeyWatchPlatform {
     /// Called when the key chosen for writing is tapped alone.
     var onWriteKey: ((WriteKeyDetector.Gesture) -> Void)?
     /// The key whose tap writes for the user, or `nil` when that is off.
@@ -20,54 +20,47 @@ final class HotkeyMonitor {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var pollTimer: Timer?
-    private var askedForPermission = false
     private var loggedMissingTap = false
     private var receivedModifierEvent = false
+    /// Decides when the listener is made, replaced and waited for (see `KeyWatch`).
+    private lazy var watch = KeyWatch(platform: self)
 
     /// Whether the keyboard is being watched right now.
-    var isActive: Bool { tap != nil && hasPermission }
+    var isActive: Bool { watch.isActive }
 
     /// Whether the user has granted Input Monitoring.
     var hasPermission: Bool { CGPreflightListenEventAccess() }
 
     func start() {
-        guard tap == nil else { return }
-        // Try the tap itself: macOS refuses it without permission, and that is a better test
-        // than the permission query, which can answer "no" for a grant it does not yet honour.
-        if installTap() { return }
-
-        if !askedForPermission {
-            askedForPermission = true
-            _ = CGRequestListenEventAccess()
-            FileLog.shared.info("asked for Input Monitoring permission")
-        }
-        schedulePolling()
+        watch.start()
+        syncPolling()
     }
 
     func stop() {
         pollTimer?.invalidate()
         pollTimer = nil
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CFMachPortInvalidate(tap) }
-        source = nil
-        tap = nil
+        watch.stop()
     }
 
     // MARK: - Permission polling
 
-    private func schedulePolling() {
-        guard pollTimer == nil else { return }
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            guard let self, self.installTap() else { return }
-            self.pollTimer?.invalidate()
-            self.pollTimer = nil
+    /// Polls every two seconds while the listener is missing or was made before the grant.
+    private func syncPolling() {
+        if !watch.needsPolling {
+            pollTimer?.invalidate()
+            pollTimer = nil
+        } else if pollTimer == nil {
+            pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                self.watch.poll()
+                self.syncPolling()
+            }
         }
     }
 
     // MARK: - The event tap
 
-    @discardableResult
-    private func installTap() -> Bool {
+    func makeTap() -> Bool {
         guard tap == nil else { return true }
 
         let types: [CGEventType] = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -99,8 +92,20 @@ final class HotkeyMonitor {
         self.tap = tap
         self.source = source
         FileLog.shared.info("watching the keyboard (Input Monitoring granted: \(hasPermission))")
-        if !hasPermission { _ = CGRequestListenEventAccess() }
         return true
+    }
+
+    func removeTap() {
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap { CFMachPortInvalidate(tap) }
+        source = nil
+        tap = nil
+        receivedModifierEvent = false
+    }
+
+    func requestPermission() {
+        _ = CGRequestListenEventAccess()
+        FileLog.shared.info("asked for Input Monitoring permission")
     }
 
     private func handle(type: CGEventType, event: CGEvent) {
@@ -108,6 +113,7 @@ final class HotkeyMonitor {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             // macOS switches a tap off if it is slow or the user intervenes; turn it back on.
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            syncPolling()
             FileLog.shared.info("event tap was disabled by the system; re-enabled")
         case .flagsChanged:
             if !receivedModifierEvent {

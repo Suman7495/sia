@@ -9,8 +9,13 @@ from sia.tools.web import DuckDuckGoBackend
 
 
 @pytest.fixture(autouse=True)
-def no_real_web_search(monkeypatch):
-    """A question in a test is routed to research; the real search engine must not be asked."""
+def no_real_web_search(monkeypatch, request):
+    """A question in a test is routed to research; the real search engine must not be asked.
+
+    Tests marked ``live`` (``make verify``) are the one place the real web is used.
+    """
+    if request.node.get_closest_marker("live"):
+        return
 
     def refuse(*_args, **_kwargs):
         raise RuntimeError("tests do not search the web")
@@ -22,18 +27,21 @@ def no_real_web_search(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_real_http(monkeypatch):
+def no_real_http(monkeypatch, request):
     """Nothing but this computer may be reached over HTTP: not Wikipedia, not a web page.
 
     A question in a test is researched, and its Wikipedia search and page reads used to go out
-    for real, which made the tests slow and, with several pages parsed at once, crash.
+    for real, which made the tests slow and, with several pages parsed at once, crash. Tests
+    marked ``live`` (``make verify``) are the one place the real web is used.
     """
+    if request.node.get_closest_marker("live"):
+        return
     original = httpx.HTTPTransport.handle_request
 
-    def guarded(self, request):
-        if request.url.host not in ("127.0.0.1", "localhost"):
+    def guarded(self, http_request):
+        if http_request.url.host not in ("127.0.0.1", "localhost"):
             raise httpx.ConnectError("tests do not use the network")
-        return original(self, request)
+        return original(self, http_request)
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", guarded)
 

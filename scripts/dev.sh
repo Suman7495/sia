@@ -68,4 +68,11 @@ curl -s -o /dev/null "http://127.0.0.1:$port/v1/health" || fail "the dev server 
 
 echo "==> opening the dev app (quit it from the menu-bar icon, or press Ctrl+C, to finish)"
 echo "    server log: $dir/sia.log   app log: ~/Library/Logs/sia/app.log"
-"$app/Contents/MacOS/Sia" "$@"
+# Started through `open`, not by running the binary: a program started from a terminal is blamed by
+# macOS for its permission requests, so the Speech Recognition prompt of "Record transcript" went to
+# the terminal's app (VS Code has no usage text for it) and the app was killed on the spot.
+app_path="$(cd "$app" && pwd)"
+cleanup_app() { pkill -f "$app_path/Contents/MacOS/Sia" 2>/dev/null || true; }
+trap 'cleanup_app; cleanup' EXIT INT TERM
+open -W -n --env SIA_DATA_DIR="$SIA_DATA_DIR" --env SIA_SERVER_PORT="$SIA_SERVER_PORT" \
+  --env SIA_LOG_FILE="$SIA_LOG_FILE" "$app_path" --args "$@"

@@ -84,6 +84,27 @@ pre-commit install --hook-type pre-commit --hook-type pre-push   # optional, see
 `make check` must pass before committing. There is no coverage target: tests guard behaviour that is
 easy to break and costly to miss (security guards, routing, research, memory, server protocol), not every line.
 
+**Feature tests** (`tests/features/`, `make features`; the README's feature table is the list of promises).
+Each row of the README table has tests marked `@pytest.mark.feature("<row name>")`, written against the feature's
+entry point (`POST /v1/chat`, `/v1/write`, `/v1/tasks`, `/v1/apps`), not its internals; `test_readme_sync.py` fails
+when a row has no test or a test names a row that is not in the table, so **a feature cannot ship, or be renamed,
+unguarded**. Adding a feature = a README row + a `test_feature_*.py` (or a mark in an existing file).
+- `rig.py` (`Product`): the server assembled by `SiaServer.assemble` (the code `sia serve` uses) on a temporary data
+  folder, so the token, memory, saved apps and task history are real. Only the chat model (`FixedReplyModel`, with
+  scripted rounds of tool calls that are armed only while a test is asking) and the network (`Internet`: search,
+  pages, weather) are fakes. `Mailbox` is a real MCP program (`mail_server.py`, Graph tool names and inline schemas)
+  reached through the real `McpHub`. **Never make a feature test touch the Mac**: `conftest.py` fails any test that
+  starts `osascript`/`open`/`npx`; apps are opened through a recording runner; LinkedIn goes through a recorder.
+- What runs inside the Mac app (the key, the readers of Slack/Teams/Outlook, the recorder) is guarded by the app's own
+  tests (`make app-test`); the feature file asserts those suites still exist and are not thinner (`SwiftSuites`).
+- **The live tier** (`test_live_features.py`, `make verify`, marker `live`, left out of `make check` and CI): the same
+  features through the same assembly with the real Ollama model and the real web, plus `make app-test`. It checks a fact
+  in each answer (a small model is not deterministic). Skipped when Ollama or the model is missing. Run it before a
+  release: the offline tier proves the wiring, the live tier proves the model and the internet still cooperate.
+- Found this way (offline tests with fakes missed them): the selection was sent in full a second time once the chat was
+  logged (the conversation gets its id after `_selection_seen` runs); a short recording from the app was told "Give me
+  the transcript" (`MeetingJob.MIN_RECORDED`).
+
 **Dependencies.** `pyproject.toml` allows a range for each package. The packages whose
 pre-1.0 or experimental APIs Sia uses (LangChain agent middleware,
 LangGraph's v3 streaming) are capped at the next minor release. `requirements.lock` pins
@@ -432,7 +453,8 @@ each goes through its own **on-device** `SFSpeechRecognizer` (restarted every ~5
 the result is saved in `~/Documents/Sia/Transcripts` and posted as a `meeting` task (`Meeting: <title>\n<transcript>`), which writes the notes (summary, points, decisions,
 actions with owner/due, open questions, follow-up email) and, after a yes, a Notion page and a mail draft. Needs Microphone, Speech Recognition and Screen & System Audio Recording
 (usage strings in `Resources/Info.plist`); without the last it records the microphone only and says so. **Not verified end to end** (no permission prompts or call in development):
-try `Sia --record-selftest 20` first. `--demo-meeting` shows the bar as if a call were in front. Audio is not kept unless `keepAudio` is set.
+try `Sia --record-selftest 20` first.
+**Never run the app's binary from a terminal to try recording**: macOS blames the terminal's app (VS Code) for the Speech/Microphone request, VS Code has no usage text, and the app is killed (crash report: "without a usage description", log stops after `recording: starting`). `make dev` therefore starts the app with `open`; do the same by hand (`open app/build/Sia.app`). `--demo-meeting` shows the bar as if a call were in front. Audio is not kept unless `keepAudio` is set.
 
 ## Writing in the field: what the log taught
 
@@ -858,7 +880,7 @@ arguments) and `Researcher` reports its own steps through it. `Sia.handle(text, 
 - **Stable signature.** macOS ties Input Monitoring to the code signature, and an ad-hoc one changes
   with every build. `app/scripts/create_signing_identity.sh` makes a self-signed certificate once
   (login keychain, plus base64 for the GitHub secrets `SIA_SIGNING_P12` and
-  `SIA_SIGNING_PASSWORD`); `build_app.sh` signs with "Sia Signing" when present. `release.yml`
+  `SIA_SIGNING_PASSWORD`); `build_app.sh` signs with "Sia Signing" (the certificate's name everywhere: the scripts' default and `release.yml`). A dev build made on a Mac without it is ad-hoc and macOS never lists it under Input Monitoring: run `app/scripts/create_signing_identity.sh` once (or import the certificate from another Mac). `check_signature.sh` (run by `build_app.sh` when `SIA_REQUIRE_SIGNING` is set) fails an ad-hoc build or one signed with a certificate other than the one in `app/signing-leaf.txt`. `KeyWatch` (SiaCore) holds the rule for when the key listener is made again (one made before the grant never receives keys). `tests/test_signing.py` and `KeyWatchTests` guard both. `release.yml`
   imports it with `import_signing_identity.sh` and sets `SIA_REQUIRE_SIGNING=1`, so an unsigned
   release fails. Verified: two builds, and a build from the imported-from-secret keychain, have the
   same designated requirement (`certificate leaf = H"..."`). Never create a second certificate.

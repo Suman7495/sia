@@ -783,8 +783,14 @@ class Sia:
         given once, then described as unchanged.
         """
         conversation = self._memory.conversation_id
-        if conversation != self._selection_conversation:
-            self._selection_conversation, self._last_selection = conversation, ""
+        # A conversation gets its id when its first message is logged, which is after this runs
+        # for that message: going from "no id yet" to the first id is the same conversation.
+        if (
+            self._selection_conversation is not None
+            and conversation != self._selection_conversation
+        ):
+            self._last_selection = ""
+        self._selection_conversation = conversation
         seen = bool(context.selection) and context.selection == self._last_selection
         self._last_selection = context.selection
         return seen

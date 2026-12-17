@@ -51,6 +51,14 @@ final class MeetingRecorderModel: ObservableObject {
                 await self?.stop()
             }
         }
+        recorder.onBroken = { [weak self] reason in
+            Task { @MainActor in
+                guard let self, self.isRecording, !self.isBusy else { return }
+                _ = await self.recorder.stop()
+                self.message = reason
+                self.notes = Notes(title: self.recordingTitle, stage: .failed, detail: reason)
+            }
+        }
         observing = Task { [weak self] in
             // Mirror the recorder's state: SwiftUI watches this object, not the one inside it.
             guard let recorder = self?.recorder else { return }

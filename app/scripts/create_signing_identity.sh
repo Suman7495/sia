@@ -68,4 +68,9 @@ echo "For releases, add two GitHub secrets (Settings > Secrets and variables > A
 echo "  SIA_SIGNING_P12        paste the clipboard (it is also in $OUT/sia-signing.p12.base64)"
 echo "  SIA_SIGNING_PASSWORD   $PASSWORD"
 echo
+LEAF="$(security find-identity -p codesigning "$KEYCHAIN" | sed -n "s/.*\([0-9A-F]\{40\}\) \"$NAME\".*/\1/p" | head -1)"
+echo
+echo "Commit this line as app/signing-leaf.txt, so a release signed with any other certificate fails:"
+echo "  $LEAF"
+echo
 echo "Then delete $OUT. Never commit it."

@@ -538,6 +538,9 @@ class JobPrompts:
         "Give me the transcript: the full path of a text or audio file, or paste the text into "
         "the request."
     )
+    meeting_too_short: str = (
+        "The recording is too short to write notes from. Record a little longer and try again."
+    )
     meeting_no_transcriber: str = (
         "Turning a recording into text needs a program for it. Set it with the task setting "
         "transcribe_command (for example whisper.cpp), or give me a transcript instead."

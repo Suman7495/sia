@@ -54,7 +54,11 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
-addopts = "-ra --strict-markers --strict-config"
+addopts = "-ra --strict-markers --strict-config -m 'not live'"
+markers = [
+  "feature(name): guards one row of the README feature table; every row needs at least one test",
+  "live: needs the real Ollama model and network; run with `make verify` (never part of `make check`)",
+]
 filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 # A test stuck this long prints every thread's stack to the log, so a hang in CI names its cause.
 faulthandler_timeout = 120

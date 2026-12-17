@@ -242,11 +242,18 @@ class SiaServer:
         self._register_routes()
 
     @classmethod
-    def serve(cls, config: SiaConfig) -> None:
-        """Run the server in this process until it is stopped.
+    def assemble(cls, config: SiaConfig) -> tuple[SiaServer, ChatService]:
+        """Build the server and its service as :meth:`serve` does, without running them.
+
+        The data folder, token, saved name, memory, connected apps and keys all come from
+        ``config``, so a test that gives it a temporary data folder runs the real assembly.
 
         Args:
             config: Configuration.
+
+        Returns:
+            The server and the service behind it. The service loads its model when the server's
+            application starts.
         """
         paths = ServerPaths.from_settings(config.server)
         token = TokenStore(paths.token_file).load_or_create()
@@ -270,6 +277,16 @@ class SiaServer:
         record = InstallRecord(paths.directory / "install.json")
         setup = ModelSetup(keys, config.installer.ollama_url, record=record)
         server = cls(service, token, config.server, ServerInfoFile(paths.info_file), setup)
+        return server, service
+
+    @classmethod
+    def serve(cls, config: SiaConfig) -> None:
+        """Run the server in this process until it is stopped.
+
+        Args:
+            config: Configuration.
+        """
+        server, service = cls.assemble(config)
         logger.info("serving on http://%s:%d", config.server.HOST, config.server.port)
         uvicorn_config = uvicorn.Config(
             server.app,

@@ -1071,6 +1071,16 @@ class TestMeeting:
         (draft,) = hub.made("create-draft-email")
         assert draft["body"]["toRecipients"] == [] and "notion" in record.summary
 
+    def test_a_short_recording_from_the_app_still_gets_notes(self, tmp_path):
+        """The app's header shows it is a transcript: a short call is not "give me a transcript"."""
+        text = "Meeting: Quick sync\n[00:01] Me: Ship on Friday?\nOthers: Yes. Ana sends the deck."
+        record = Rig(tmp_path, self.model()).run("meeting", text)
+        assert record.status == "done", record.error
+
+    def test_a_recording_of_a_few_words_says_it_is_too_short(self, tmp_path):
+        record = Rig(tmp_path, self.model()).run("meeting", "Meeting: Quick sync\nMe: hello")
+        assert record.status == "failed" and record.error == PROMPTS.meeting_too_short
+
     def test_a_recording_without_a_transcriber_fails_at_once(self, tmp_path):
         audio = tmp_path / "call.m4a"
         audio.write_bytes(b"x")

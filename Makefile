@@ -1,4 +1,4 @@
-.PHONY: install dev-install install-latest lock upgrade format lint typecheck test check app app-test app-release dev
+.PHONY: verify features install dev-install install-latest lock upgrade format lint typecheck test check app app-test app-release dev
 
 # Install the exact versions in requirements.lock (what CI and the tests use).
 install:
@@ -37,6 +37,17 @@ typecheck:
 
 test:
 	pytest -q
+
+# One test group per README feature (they also run in `make test`): which feature is not working?
+features:
+	pytest tests/features -q
+
+# Everything that proves the features work before a release: the live tier (the real local model
+# and web: needs Ollama, a few minutes) and the Mac app's own tests. Never part of CI.
+verify:
+	pytest tests/features -q -m live -o addopts="-ra --strict-markers --strict-config" \
+		-o faulthandler_timeout=1500
+	$(MAKE) app-test
 
 check: lint typecheck test
 

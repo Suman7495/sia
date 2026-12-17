@@ -104,6 +104,8 @@ final class MeetingRecorder: ObservableObject {
     @Published private(set) var note: String?
     /// Called once when the longest allowed duration is reached: the owner should call `stop()`.
     var onLimit: (() -> Void)?
+    /// Called when speech recognition cannot work (with the reason): the owner should stop and say so.
+    var onBroken: ((String) -> Void)?
 
     var policy: RecordingPolicy
     private let userName: String?
@@ -159,7 +161,17 @@ final class MeetingRecorder: ObservableObject {
                 speaker: speaker, locale: locale, store: self.store, clock: clock,
                 restartAfter: self.policy.restartAfter, audioFile: folder.map { $0.appendingPathComponent(speaker == .me ? "me.caf" : "others.caf") })
         }
+        let giveUp: @Sendable (String) -> Void = { [weak self] reason in
+            Task { @MainActor in
+                let why = reason.contains("disabled")
+                    ? "Dictation is turned off. Turn it on in System Settings \u{2192} Keyboard \u{2192} Dictation, then record again."
+                    : "Speech recognition stopped: \(reason)."
+                self?.note = why
+                self?.onBroken?(why)
+            }
+        }
         let me = makeStream(.me)
+        me.onGiveUp = giveUp
         streams = [.me: me]
 
         // The microphone.
@@ -185,6 +197,7 @@ final class MeetingRecorder: ObservableObject {
         // The other people: the Mac's own sound. Without the permission it is the microphone only.
         if await MeetingPermissions.request(.screenRecording) {
             let others = makeStream(.others)
+            others.onGiveUp = giveUp
             do {
                 let capture = SystemAudioCapture { buffer in others.append(buffer) } onStop: { [weak self] reason in
                     Task { @MainActor in self?.note = "The sound of the others stopped: \(reason)" }
@@ -342,6 +355,9 @@ final class SpeechStream: @unchecked Sendable {
     private var stopped = false
     private var failures: [Date] = []
     private var file: AVAudioFile?
+    private var lastError: String?
+    /// Called once when the recogniser keeps failing and is left alone, with the last error.
+    var onGiveUp: (@Sendable (String) -> Void)?
 
     init(
         speaker: Speaker, locale: Locale, store: TranscriptStore, clock: @escaping @Sendable () -> TimeInterval,
@@ -438,8 +454,13 @@ final class SpeechStream: @unchecked Sendable {
         guard !stopped, number == taskNumber, result?.isFinal == true || error != nil else { return }
         let now = Date()
         failures = failures.filter { now.timeIntervalSince($0) < 10 } + (error != nil ? [now] : [])
+        if let error = error as NSError? {
+            lastError = "\(error.domain) \(error.code): \(error.localizedDescription)"
+            FileLog.shared.info("recording: the \(speaker.rawValue) recogniser failed: \(lastError ?? "")")
+        }
         if failures.count > 5 {
             FileLog.shared.info("recording: the \(speaker.rawValue) recogniser keeps failing; it is stopped")
+            onGiveUp?(lastError ?? "unknown error")
             return
         }
         queue.asyncAfter(deadline: .now() + (error != nil ? 0.5 : 0)) { [weak self] in

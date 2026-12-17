@@ -30,6 +30,9 @@ class MeetingJob(Job):
     title = "Meeting notes"
     HEADER = re.compile(r"^\s*Meeting:\s*(?P<title>[^\n]*)\n", re.IGNORECASE)
     MIN_TRANSCRIPT = 400
+    #: A recording posted by the app (it has the ``Meeting:`` header) is taken at this length: the
+    #: header shows it is a transcript, so a short call is not mistaken for a request for one.
+    MIN_RECORDED = 60
 
     def preflight(self, ctx: JobContext, request: str) -> None:
         """A transcript, or a recording that can be turned into text, must be there."""
@@ -138,8 +141,13 @@ class MeetingJob(Job):
             JobBlocked: If there is none, or it cannot be turned into text.
         """
         settings, prompts = ctx.settings, ctx.prompts
-        if self.HEADER.match(request) and len(request) >= self.MIN_TRANSCRIPT:
+        header = self.HEADER.match(request)
+        if header and len(request) >= self.MIN_TRANSCRIPT:
             return "text", None
+        if header and request[header.end() :].strip():
+            if len(request) >= self.MIN_RECORDED + header.end():
+                return "text", None
+            raise JobBlocked(prompts.meeting_too_short)
         path = RequestPaths.find(request, folder=False)
         if path is not None:
             suffix = path.suffix.lower()

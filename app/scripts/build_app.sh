@@ -52,3 +52,7 @@ if [[ "$IDENTITY" == "-" ]]; then
     echo "      Run scripts/create_signing_identity.sh once to stop that."
 fi
 echo "built $APP $VERSION, signed with: $(codesign -dr - "$APP" 2>&1 | sed -n 's/^designated => //p')"
+# A release must keep every user's permission: refuse an ad-hoc signature or another certificate.
+if [[ -n "${SIA_REQUIRE_SIGNING:-}" ]]; then
+    scripts/check_signature.sh "$APP"
+fi

@@ -77,7 +77,7 @@ struct AutoUpdatePolicyTests {
 
 @Suite("Updater")
 struct UpdaterTests {
-    private func updater(latest tag: String, launched: Box<AppVersion>) -> Updater {
+    private func updater(latest tag: String, launched: Box<String>) -> Updater {
         let checker = UpdateChecker { _ in
             (
                 Data(#"{"tag_name": "\#(tag)"}"#.utf8),
@@ -85,23 +85,23 @@ struct UpdaterTests {
             )
         }
         let installer = UpdateInstaller { _, arguments in
-            launched.value = AppVersion(arguments.last?.components(separatedBy: "SIA_REF=v").last?.components(separatedBy: " ").first ?? "")
+            launched.value = arguments.last
         }
         return Updater(checker: checker, installer: installer)
     }
 
     @Test func installsANewerRelease() async throws {
-        let launched = Box<AppVersion>()
+        let launched = Box<String>()
         var announced: AppVersion?
         let outcome = try await updater(latest: "v0.3.0", launched: launched)
             .run(current: AppVersion("0.1.1")!) { announced = $0 }
         #expect(outcome == .available(AppVersion("0.3.0")!))
         #expect(announced == AppVersion("0.3.0")!)
-        #expect(launched.value == AppVersion("0.3.0")!)
+        #expect(launched.value?.contains(" update)") == true)
     }
 
     @Test func installsNothingWhenCurrent() async throws {
-        let launched = Box<AppVersion>()
+        let launched = Box<String>()
         var announced = false
         let outcome = try await updater(latest: "v0.1.1", launched: launched)
             .run(current: AppVersion("0.1.1")!) { _ in announced = true }

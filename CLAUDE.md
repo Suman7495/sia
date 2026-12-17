@@ -221,7 +221,7 @@ against a real server). `make app` builds `app/build/Sia.app`; `make app-test` r
 `install.sh` (POSIX sh, no sudo) installs uv, then Sia with `uv tool install`, then runs
 `sia setup` ([installer/](src/sia/installer/)): Ollama and model, a launchd job for the
 server (`KeepAlive: {SuccessfulExit: false}`), and the app downloaded from the GitHub release
-whose tag equals the package version (sha256 checked). `Installer` talks to Protocol ports, so
+whose tag equals the package version (checked against the signed manifest, see "The update chain"). `Installer` talks to Protocol ports, so
 tests use fakes and never touch the machine. A missing release is a warning, not a failure
 (`AppNotPublished`). `ShutdownAwareServer.handle_exit` must let the process exit with status 0:
 uvicorn re-raises the signal, which launchd would count as a crash and restart.
@@ -912,12 +912,38 @@ arguments) and `Researcher` reports its own steps through it. `Sia.handle(text, 
 - **Automatic updates** (`AutoUpdater`, `AutoUpdatePolicy`, `UpdatePreferences`; on by default, saved in
   UserDefaults): a timer asks every 10 minutes; a check runs at most every 6 hours, never with the chat box
   open, and only for a copy installed under `/Applications/`, so a developer's build never replaces itself.
-- **Uninstall button** (Settings, red, confirms with an alert): runs that version's `install.sh` with
-  `--uninstall`, detached like an update (`UpdateInstaller.uninstall`). Quit stays in the menu-bar icon.
-- **Update button** (`SettingsModel.update`, `UpdateChecker`/`UpdateInstaller` in `Updates.swift`): asks
-  the GitHub API for the latest release; if newer, runs that tag's `install.sh` detached (`nohup`),
-  which updates the package, the server and the app, then reopens the app. The variable must be set on
-  `sh` (`curl … | SIA_REF=v… sh`), not on `curl`; a test runs the real script to guard that.
+- **Uninstall button** (Settings, red, confirms with an alert): runs the installed `sia uninstall`, then `uv tool uninstall sia`,
+  detached (`UpdateInstaller.uninstall`; nothing is downloaded). Quit stays in the menu-bar icon.
+- **Update button** (`SettingsModel.update`, `UpdateChecker`/`UpdateInstaller` in `Updates.swift`): asks the GitHub API only
+  *whether* a newer release exists, then runs the installed `sia update` detached (`nohup`). The app never downloads
+  code and never pipes anything into a shell (a test fails if the script contains `curl`, `http` or `| sh`).
+
+## The update chain (`sia/installer/`: `trust`, `release`, `fetch`, `update`, `package`; `install.sh`)
+
+Nothing downloaded is run until it has been authenticated against an identity that was already on the Mac.
+- **Trust anchor**: the public certificate of "Sia Signing" is pinned in `trust.py` (`ReleaseTrust`; its SHA-1 equals
+  `app/signing-leaf.txt`, a test checks it). It is never fetched with a release. The same key is written into `install.sh`
+  (a test compares the two).
+- **A release is `manifest.json` + `manifest.json.sig` + the files it lists** (`Sia.app.zip`, the wheel, `requirements.lock`).
+  CI (`.github/workflows/release.yml`, step "Sign the release", after the version commit; `python -m sia.installer.package`)
+  signs the canonical manifest with the key from the p12 secret (kept in memory) and verifies its own output the way a user's
+  Sia would before anything is published. `ReleaseVerifier` checks the signature **before parsing**, then every file's size and
+  SHA-256, and that the version is strictly newer (no downgrade).
+- **`sia update [--check]`** (`UpdateTransaction`): authenticate, download only listed files over https from `release_hosts`
+  (checked at every redirect), stage the app (`ditto`, `codesign --verify --deep --strict`, `certificate leaf = H"<pin>"`,
+  Info.plist version equals the manifest), preflight the wheel in a throwaway venv (import the server and the CLI), then swap:
+  stop the server, rename the app to `.Sia.app.previous`, put the new one in, `uv tool install --force -c requirements.lock
+  wheel`, restart, and wait until `/v1/status` reports the new version. Any failure before the swap changes nothing; any
+  failure after rolls back (app, previous cached wheel, restart, old version verified). Outcomes: `UP_TO_DATE`, `AVAILABLE`,
+  `UPDATED`, `REJECTED`, `FAILED` (nothing changed), `ROLLED_BACK`, `ROLLBACK_FAILED` (says to run `install.sh`). One update at a
+  time (`fcntl` lock). `ReleaseCache` keeps only the installed release's wheel and lock, for the rollback.
+- **`install.sh`** (the first install, from the user's terminal) downloads the manifest, checks the signature with `openssl`,
+  checks the wheel and the lock against it, and installs with `-c requirements.lock`; `SIA_SOURCE` installs unchecked and says so.
+  `tests/test_install_script.py` runs the real script with a stand-in `uv`.
+- **Known limits**: the first update from a copy installed before this existed has no cached previous wheel, so the Python
+  package cannot be rolled back (the app and server still are); the updater replaces its own code while running; dependencies
+  are pinned by version, not by hash (`requirements.lock` has no hashes); the first install trusts `install.sh` and uv's
+  installer from astral.sh; no key-rotation design; never run against a real GitHub release or a real Mac.
 
 ## Logging
 

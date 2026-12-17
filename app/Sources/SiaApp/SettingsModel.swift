@@ -406,14 +406,10 @@ final class SettingsModel: ObservableObject {
         updateMessage = "Uninstalling\u{2026} Sia will close in a few seconds."
         FileLog.shared.info("uninstalling")
         do {
-            try uninstaller.uninstall(currentVersionIfKnown)
+            try uninstaller.uninstall()
         } catch {
             isUninstalling = false
             updateMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
-    }
-
-    private var currentVersionIfKnown: AppVersion? {
-        currentVersion == AppVersion("0") ? nil : currentVersion
     }
 }

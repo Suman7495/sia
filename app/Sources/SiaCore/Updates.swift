@@ -67,19 +67,24 @@ public enum UpdateError: Error, Equatable, LocalizedError, Sendable {
 /// Where releases live and how they are installed. Kept apart so tests can change them.
 public struct UpdateSettings: Sendable {
     public var repository: String
-    /// The installer to run, with `{tag}` standing for the release tag.
-    public var installerURL: String
-    /// Where the installer's output goes, so a failed update can be diagnosed.
+    /// The installed `sia` command. It does the update: it downloads the release's signed manifest,
+    /// checks it against the certificate it carries, and only then installs anything.
+    public var siaCommand: String
+    /// `uv`, which removed the `sia` command again when Sia is uninstalled.
+    public var uvCommand: String
+    /// Where the command's output goes, so a failed update can be diagnosed.
     public var logFile: URL
 
     public init(
         repository: String = "Suman7495/sia",
-        installerURL: String = "https://raw.githubusercontent.com/Suman7495/sia/{tag}/install.sh",
+        siaCommand: String = NSHomeDirectory() + "/.local/bin/sia",
+        uvCommand: String = NSHomeDirectory() + "/.local/bin/uv",
         logFile: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/sia/update.log")
     ) {
         self.repository = repository
-        self.installerURL = installerURL
+        self.siaCommand = siaCommand
+        self.uvCommand = uvCommand
         self.logFile = logFile
     }
 
@@ -138,10 +143,12 @@ public struct UpdateChecker: Sendable {
     }
 }
 
-/// Installs a release, or removes Sia, by running the project's own installer, detached from the app.
+/// Installs a release, or removes Sia, by running the installed `sia` command, detached from the app.
 ///
-/// The installer replaces the Python package and the server, then quits and replaces this app
-/// and opens the new one, so it must keep running after the app is gone.
+/// Nothing is downloaded and run from here: the command authenticates the release (a manifest signed
+/// with Sia's own certificate, which the command carries) before it installs anything, and puts the
+/// old version back if the new one does not start. It replaces the server and then this app and
+/// opens the new one, so it must keep running after the app is gone.
 public struct UpdateInstaller: Sendable {
     public typealias Launch = @Sendable (_ executable: String, _ arguments: [String]) throws -> Void
 
@@ -156,35 +163,34 @@ public struct UpdateInstaller: Sendable {
         self.launch = launch
     }
 
-    /// The shell script that installs `version`.
-    func script(for version: AppVersion) -> String {
-        // The variable belongs to `sh`, the installer; set before `curl` it would never reach it.
-        detached(ref: version.tag, shell: "SIA_REF=\(version.tag) sh")
+    /// The shell script that updates to the newest release (the signed manifest decides which).
+    func script() -> String {
+        detached("\(Self.quoted(settings.siaCommand)) update")
     }
 
-    /// The shell script that removes Sia, using the installer of `version` (or the newest
-    /// installer when this app has no version, as a copy run from the build folder has none).
-    func uninstallScript(for version: AppVersion?) -> String {
-        detached(ref: version?.tag ?? "main", shell: "sh -s -- --uninstall")
+    /// The shell script that removes Sia: its own cleanup first, then the command itself.
+    func uninstallScript() -> String {
+        detached(
+            "\(Self.quoted(settings.siaCommand)) uninstall; "
+                + "\(Self.quoted(settings.uvCommand)) tool uninstall sia")
     }
 
-    private func detached(ref: String, shell: String) -> String {
-        let url = settings.installerURL.replacingOccurrences(of: "{tag}", with: ref)
+    private func detached(_ commands: String) -> String {
         let log = Self.quoted(settings.logFile.path)
-        // The background job keeps running when the installer quits this app.
+        // The background job keeps running when the command quits this app.
         return "mkdir -p \(Self.quoted(settings.logFile.deletingLastPathComponent().path)); "
-            + "(curl -fsSL \(Self.quoted(url)) | \(shell)) > \(log) 2>&1 &"
+            + "(\(commands)) > \(log) 2>&1 &"
     }
 
     /// Starts the update and returns at once; it finishes after this app has quit and restarted.
-    public func start(_ version: AppVersion) throws {
-        try run(script(for: version))
+    public func start() throws {
+        try run(script())
     }
 
     /// Starts removing Sia (the app, the login items, the server and the command) and returns
     /// at once; the app is gone a few seconds later. Ollama, its models and the logs stay.
-    public func uninstall(_ version: AppVersion?) throws {
-        try run(uninstallScript(for: version))
+    public func uninstall() throws {
+        try run(uninstallScript())
     }
 
     private func run(_ script: String) throws {

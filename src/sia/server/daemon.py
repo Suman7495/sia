@@ -100,6 +100,7 @@ class DaemonStatus:
         state: Its model state (``loading``, ``ready``, ``failed``), if readable.
         model: The model it is using, if readable.
         error: Why its model failed to load, if it did.
+        version: The Sia version the running server reports, if readable.
     """
 
     running: bool
@@ -107,6 +108,7 @@ class DaemonStatus:
     state: str | None = None
     model: str | None = None
     error: str | None = None
+    version: str | None = None
 
 
 class DaemonManager:
@@ -154,6 +156,7 @@ class DaemonManager:
             state=details.get("state"),
             model=details.get("model"),
             error=details.get("error"),
+            version=details.get("version"),
         )
 
     def start(self) -> DaemonStatus:

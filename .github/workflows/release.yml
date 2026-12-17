@@ -107,10 +107,22 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "release: v${{ needs.plan.outputs.version }}"
           git push origin HEAD:main
+      # What an installed Sia trusts is this signed list, not the host or the tag: it checks the
+      # signature against the certificate it carries, then every file's hash. The step also verifies
+      # its own output the same way, so a release Sia would refuse is never published.
+      - name: Sign the release
+        env:
+          SIA_SIGNING_P12: ${{ secrets.SIA_SIGNING_P12 }}
+          SIA_SIGNING_PASSWORD: ${{ secrets.SIA_SIGNING_PASSWORD }}
+        run: |
+          rm -rf dist && mkdir dist
+          python -m pip wheel . --no-deps -w dist
+          cp app/build/Sia.app.zip requirements.lock dist/
+          python -m sia.installer.package --dir dist --version "${{ needs.plan.outputs.version }}" --commit "$(git rev-parse HEAD)"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ needs.plan.outputs.version }}" app/build/Sia.app.zip app/build/Sia.app.zip.sha256 --target "$(git rev-parse HEAD)" --generate-notes
+        run: gh release create "v${{ needs.plan.outputs.version }}" dist/* --target "$(git rev-parse HEAD)" --generate-notes
 
   sync:
     name: Bring develop up to date with main

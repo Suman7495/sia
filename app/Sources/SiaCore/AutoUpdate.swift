@@ -84,7 +84,7 @@ public struct Updater: Sendable {
         let outcome = try await checker.check(current: current)
         if case let .available(version) = outcome {
             installing(version)
-            try installer.start(version)
+            try installer.start()
         }
         return outcome
     }

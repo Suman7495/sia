@@ -1,3 +1,4 @@
+import importlib.metadata
 import json
 import os
 import secrets
@@ -185,6 +186,7 @@ class TestStatusAndModels:
             "name": "Sia",
             "busy": False,
             "error": None,
+            "version": importlib.metadata.version("sia"),  # the update checks the new server runs
         }
 
     def test_status_reports_why_loading_failed(self, build, agents):

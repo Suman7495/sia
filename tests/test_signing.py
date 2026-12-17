@@ -168,3 +168,28 @@ class TestSignatureCheck:
             text=True,
         )
         assert done.returncode != 0
+
+
+class TestWhatTheReleaseWorkflowPublishes:
+    """What an installed Sia trusts is the signed manifest: CI must write it and publish it."""
+
+    WORKFLOW = (
+        Path(__file__).resolve().parent.parent / ".github/workflows/release.yml"
+    ).read_text()
+
+    def test_it_signs_the_release_with_the_secret_key(self) -> None:
+        assert "python -m sia.installer.package" in self.WORKFLOW
+        assert "SIA_SIGNING_P12: ${{ secrets.SIA_SIGNING_P12 }}" in self.WORKFLOW
+
+    def test_it_publishes_the_signed_folder_and_nothing_loose(self) -> None:
+        publish = self.WORKFLOW.split("- name: Publish")[1].split("sync:")[0]
+        assert "dist/*" in publish
+        assert (
+            "Sia.app.zip.sha256" not in publish
+        )  # a hash that travels with the file proves nothing
+
+    def test_the_manifest_is_signed_after_the_release_commit_exists(self) -> None:
+        # The manifest names the commit; signing before the version commit would name the wrong one.
+        assert self.WORKFLOW.index("Commit the version to main") < self.WORKFLOW.index(
+            "Sign the release"
+        )

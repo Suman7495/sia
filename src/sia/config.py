@@ -146,7 +146,13 @@ class InstallerSettings:
         release_url: Where release files are published. ``{version}`` and ``{asset}``
             are filled in; the app is fetched by Sia's own version so the two always
             speak the same protocol.
+        latest_url: Where the newest release's files are published (``{asset}`` is filled in).
+        release_hosts: The only hosts a release download may come from, after redirects. A
+            release is authenticated by its signature anyway; this keeps a download off any other
+            server, and off plain http.
         app_asset: Name of the zipped macOS app in a release.
+        wheel_prefix: A release's Python package is the file starting with this (``sia-``).
+        constraints_asset: The file in a release that pins every dependency to a tested version.
         app_name: Name of the app bundle.
         app_dir: Where to put the app. ``None`` means ``~/Applications``.
         launch_agents_dir: Where login jobs go. ``None`` means ``~/Library/LaunchAgents``.
@@ -164,7 +170,15 @@ class InstallerSettings:
     ollama_cli: Path = Path("/usr/local/bin/ollama")
     ollama_data: Path | None = None
     release_url: str = "https://github.com/Suman7495/sia/releases/download/v{version}/{asset}"
+    latest_url: str = "https://github.com/Suman7495/sia/releases/latest/download/{asset}"
+    release_hosts: tuple[str, ...] = (
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    )
     app_asset: str = "Sia.app.zip"
+    wheel_prefix: str = "sia-"
+    constraints_asset: str = "requirements.lock"
     app_name: str = "Sia.app"
     app_dir: Path | None = None
     launch_agents_dir: Path | None = None

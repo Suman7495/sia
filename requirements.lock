@@ -45,7 +45,9 @@ courlan==1.5.0
 coverage==7.17.4
     # via pytest-cov
 cryptography==50.0.2
-    # via pyjwt
+    # via
+    #   sia (pyproject.toml)
+    #   pyjwt
 dateparser==1.5.1
     # via htmldate
 ddgs==9.16.1

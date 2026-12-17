@@ -18,9 +18,11 @@ from sia.config import SiaConfig
 from sia.installer.commands import SubprocessRunner
 from sia.installer.download import Downloader
 from sia.installer.errors import AppNotPublished, SetupError
+from sia.installer.fetch import ReleaseFetcher
 from sia.installer.macapp import AppInstaller
 from sia.installer.ollama import OllamaSetup
 from sia.installer.record import InstallRecord
+from sia.installer.release import ReleaseVerifier
 from sia.installer.reporter import Reporter
 from sia.installer.service import ServiceInstaller
 from sia.paths import DataLocation
@@ -186,7 +188,11 @@ class Installer:
                 config.installer,
                 importlib.metadata.version("sia"),
                 runner,
-                Downloader(client, reporter),
+                ReleaseFetcher(
+                    config.installer,
+                    Downloader(client, reporter, config.installer.release_hosts),
+                    ReleaseVerifier(),
+                ),
                 reporter,
             ),
             DaemonManager(config),

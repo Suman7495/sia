@@ -93,60 +93,43 @@ struct UpdateCheckerTests {
 @Suite("UpdateInstaller")
 struct UpdateInstallerTests {
     private let settings = UpdateSettings(
-        installerURL: "https://example.test/{tag}/install.sh",
+        siaCommand: "/tmp/sia bin/sia", uvCommand: "/tmp/sia bin/uv",
         logFile: URL(fileURLWithPath: "/tmp/sia logs/update.log"))
-    private let version = AppVersion("0.2.0")!
 
-    @Test func runsTheInstallerOfThatReleaseDetached() throws {
+    @Test func runsTheInstalledCommandDetached() throws {
         let launched = Box<(String, [String])>()
-        try UpdateInstaller(settings: settings) { launched.value = ($0, $1) }.start(version)
+        try UpdateInstaller(settings: settings) { launched.value = ($0, $1) }.start()
 
         let (executable, arguments) = try #require(launched.value)
         #expect(executable == "/usr/bin/nohup")
         #expect(arguments.prefix(2) == ["/bin/sh", "-c"])
-        let script = arguments[2]
-        #expect(script.contains("curl -fsSL 'https://example.test/v0.2.0/install.sh' | SIA_REF=v0.2.0 sh"))
-        #expect(script.hasSuffix("&"))
-    }
-
-    @Test func uninstallingRunsTheInstallerWithUninstallDetached() throws {
-        let launched = Box<(String, [String])>()
-        try UpdateInstaller(settings: settings) { launched.value = ($0, $1) }.uninstall(version)
-
-        let (executable, arguments) = try #require(launched.value)
-        #expect(executable == "/usr/bin/nohup")
-        #expect(arguments[2].contains("curl -fsSL 'https://example.test/v0.2.0/install.sh' | sh -s -- --uninstall"))
-        #expect(!arguments[2].contains("SIA_REF"))
+        #expect(arguments[2].contains("('/tmp/sia bin/sia' update)"))
         #expect(arguments[2].hasSuffix("&"))
     }
 
-    @Test func aCopyWithoutAVersionUninstallsWithTheNewestInstaller() {
-        let script = UpdateInstaller(settings: settings) { _, _ in }.uninstallScript(for: nil)
-        #expect(script.contains("https://example.test/main/install.sh"))
-    }
-
-    @Test func theUninstallScriptReallyPassesTheFlagToTheInstaller() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sia gone \(UUID().uuidString)")
-        let release = root.appendingPathComponent("v0.2.0")
-        try FileManager.default.createDirectory(at: release, withIntermediateDirectories: true)
-        let marker = root.appendingPathComponent("ran.txt")
-        try "echo \"args=$*\" > '\(marker.path)'\n".write(
-            to: release.appendingPathComponent("install.sh"), atomically: true, encoding: .utf8)
-        let settings = UpdateSettings(
-            installerURL: "file://\(root.path.replacingOccurrences(of: " ", with: "%20"))/{tag}/install.sh",
-            logFile: root.appendingPathComponent("logs/update.log"))
-
-        try UpdateInstaller(settings: settings).uninstall(version)
-
-        for _ in 0..<100 where ((try? String(contentsOf: marker, encoding: .utf8)) ?? "").isEmpty {
-            Thread.sleep(forTimeInterval: 0.05)
+    @Test func nothingIsDownloadedAndRunFromTheApp() throws {
+        // The release is authenticated by the command (a signed manifest), never piped into a shell here.
+        let update = UpdateInstaller(settings: settings) { _, _ in }.script()
+        let remove = UpdateInstaller(settings: settings) { _, _ in }.uninstallScript()
+        for script in [update, remove] {
+            #expect(!script.contains("curl"))
+            #expect(!script.contains("http"))
+            #expect(!script.contains("| sh"))
         }
-        #expect((try? String(contentsOf: marker, encoding: .utf8)) == "args=--uninstall\n")
-        try? FileManager.default.removeItem(at: root)
     }
 
-    @Test func theOutputGoesToAQuotedLogFile() throws {
-        let script = UpdateInstaller(settings: settings) { _, _ in }.script(for: version)
+    @Test func uninstallingRunsTheCommandsOwnCleanupThenRemovesIt() throws {
+        let launched = Box<(String, [String])>()
+        try UpdateInstaller(settings: settings) { launched.value = ($0, $1) }.uninstall()
+
+        let (executable, arguments) = try #require(launched.value)
+        #expect(executable == "/usr/bin/nohup")
+        #expect(arguments[2].contains("'/tmp/sia bin/sia' uninstall; '/tmp/sia bin/uv' tool uninstall sia"))
+        #expect(arguments[2].hasSuffix("&"))
+    }
+
+    @Test func theOutputGoesToAQuotedLogFile() {
+        let script = UpdateInstaller(settings: settings) { _, _ in }.script()
         #expect(script.contains("> '/tmp/sia logs/update.log' 2>&1"))
         #expect(script.contains("mkdir -p '/tmp/sia logs'"))
     }
@@ -158,29 +141,26 @@ struct UpdateInstallerTests {
     @Test func aLaunchFailureIsReported() {
         struct Boom: Error {}
         #expect(throws: UpdateError.self) {
-            try UpdateInstaller(settings: settings) { _, _ in throw Boom() }.start(version)
+            try UpdateInstaller(settings: settings) { _, _ in throw Boom() }.start()
         }
     }
 
-    @Test func theScriptReallyRunsTheDownloadedInstallerWithTheTag() throws {
-        // A real shell, a real `curl` (of a file:// URL) and a stand-in installer, in a path with a space.
+    @Test func theScriptReallyRunsTheCommandWithUpdateInAPathWithASpace() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("sia update \(UUID().uuidString)")
-        let release = root.appendingPathComponent("v0.2.0")
-        try FileManager.default.createDirectory(at: release, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let marker = root.appendingPathComponent("ran.txt")
-        try "echo \"ref=$SIA_REF\" > '\(marker.path)'\n".write(
-            to: release.appendingPathComponent("install.sh"), atomically: true, encoding: .utf8)
-        let settings = UpdateSettings(
-            installerURL: "file://\(root.path.replacingOccurrences(of: " ", with: "%20"))/{tag}/install.sh",
-            logFile: root.appendingPathComponent("logs/update.log"))
+        let command = root.appendingPathComponent("sia")
+        try "#!/bin/sh\necho \"args=$*\" > '\(marker.path)'\n".write(to: command, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+        let real = UpdateSettings(siaCommand: command.path, logFile: root.appendingPathComponent("logs/update.log"))
 
-        try UpdateInstaller(settings: settings).start(version)
+        try UpdateInstaller(settings: real).start()
 
         for _ in 0..<100 where ((try? String(contentsOf: marker, encoding: .utf8)) ?? "").isEmpty {
             Thread.sleep(forTimeInterval: 0.05)
         }
         let got = (try? String(contentsOf: marker, encoding: .utf8)) ?? "nil"
-        #expect(got == "ref=v0.2.0\n", "got: \(got)")
+        #expect(got == "args=update\n", "got: \(got)")
         try? FileManager.default.removeItem(at: root)
     }
 

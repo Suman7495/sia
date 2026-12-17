@@ -39,6 +39,7 @@ class Launcher:
         "stop": "stop the background server",
         "status": "show whether the background server is running",
         "setup": "set up Ollama, the model, the server and the macOS app",
+        "update": "install the newest release, checked against Sia's signature",
         "uninstall": "remove the server's login job and the macOS app",
     }
 
@@ -156,6 +157,19 @@ class Launcher:
         )
         return Installer.create(self._config).setup(options)
 
+    def update(self) -> int:
+        """Install the newest release if it is genuine, or say why not; ``--check`` only looks."""
+        from sia.installer.update import Updater
+
+        result = Updater.create(self._config).run(
+            check_only=getattr(self._arguments, "check", False)
+        )
+        if result.ok:
+            self._out(result.message)
+        else:
+            self._err(result.message)
+        return EXIT_OK if result.ok else EXIT_FAILED
+
     def uninstall(self) -> int:
         """Remove the server's login job and the macOS app."""
         from sia.installer.setup import Installer
@@ -190,6 +204,10 @@ class Launcher:
             subparser = subcommands.add_parser(name, help=summary, description=summary)
             if name == "setup":
                 cls._add_setup_options(subparser)
+            if name == "update":
+                subparser.add_argument(
+                    "--check", action="store_true", help="only say whether a newer release exists"
+                )
         return parser.parse_args(argv)
 
     @staticmethod

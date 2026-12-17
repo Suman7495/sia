@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.metadata
 import json
 import logging
 import os
@@ -459,6 +460,7 @@ class SiaServer:
             "name": self._service.name,
             "busy": self._service.busy,
             "error": self._service.error,
+            "version": importlib.metadata.version("sia"),
         }
 
     async def models(self) -> dict[str, Any]:
